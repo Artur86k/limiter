@@ -954,11 +954,14 @@ function buildSliderTicks() {
 // so they all peak at 0 dBFS; they differ in how much quiet passages are
 // raised and how hard and fast the loud ones are held down.
 
+// Knee widens as the ratio gets gentler: a soft, wide knee makes gentle
+// compression transparent; a limiter wants a nearly hard knee. Every knee
+// stays below 2 × |threshold|, so the makeup gains remain exactly normalized.
 const BUILTIN_PRESETS = {
-  smooth:     { saturationLevel: -18, kneeWidth: 6, ratio: 2, outputGain: 9,  minRecovery: 300, autoRecovery: true },
-  music:      { saturationLevel: -21, kneeWidth: 6, ratio: 3, outputGain: 14, minRecovery: 200, autoRecovery: true },
-  voice:      { saturationLevel: -24, kneeWidth: 4, ratio: 6, outputGain: 20, minRecovery: 120, autoRecovery: true },
-  aggressive: { saturationLevel: -20, kneeWidth: 1, ratio: 0, outputGain: 20, minRecovery: 50,  autoRecovery: true },
+  smooth:     { saturationLevel: -18, kneeWidth: 18, ratio: 2, outputGain: 9,  minRecovery: 300, autoRecovery: true },
+  music:      { saturationLevel: -21, kneeWidth: 12, ratio: 3, outputGain: 14, minRecovery: 200, autoRecovery: true },
+  voice:      { saturationLevel: -24, kneeWidth: 8, ratio: 6, outputGain: 20, minRecovery: 120, autoRecovery: true },
+  aggressive: { saturationLevel: -20, kneeWidth: 2, ratio: 0, outputGain: 20, minRecovery: 50,  autoRecovery: true },
 };
 
 let userPresets = {};

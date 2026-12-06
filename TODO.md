@@ -324,3 +324,4 @@ autoplay); tabs opened before an extension update; branded Chrome.
   instead of fractional positions that rendered 1–2 px wide.
 - [x] Manual release check (2026-12-06): Spotify, Twitch, YouTube and SoundCloud work in the user's Chrome (Twitch and SoundCloud also confirmed by screenshots: processing, meters, output peaks ≤ 0 dBFS).
 - [x] Netflix title-page trailer: processing, meters and curve correct (user screenshot, 2026-12-06). Full protected Netflix playback still unverified.
+- [x] Preset knees matched to their ratios: Smooth 18, Music 12, Voice 8, Aggressive 2 dB (were 6/6/4/1); makeup gains unchanged and still exactly normalized.

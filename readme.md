@@ -71,10 +71,10 @@ The dropdown offers four built-in presets — **Smooth**, **Music**, **Voice**, 
 
 | Preset | Threshold | Ratio | Knee | Makeup gain | Min recovery |
 |--------|-----------|-------|------|-------------|--------------|
-| Smooth | -18 dB | 2:1 | 6 dB | +9 dB | 300 ms |
-| Music | -21 dB | 3:1 | 6 dB | +14 dB | 200 ms |
-| Voice | -24 dB | 6:1 | 4 dB | +20 dB | 120 ms |
-| Aggressive | -20 dB | ∞:1 | 1 dB | +20 dB | 50 ms |
+| Smooth | -18 dB | 2:1 | 18 dB | +9 dB | 300 ms |
+| Music | -21 dB | 3:1 | 12 dB | +14 dB | 200 ms |
+| Voice | -24 dB | 6:1 | 8 dB | +20 dB | 120 ms |
+| Aggressive | -20 dB | ∞:1 | 2 dB | +20 dB | 50 ms |
 
 ## How It Works
 
