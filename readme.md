@@ -92,7 +92,7 @@ The dropdown offers four built-in presets — **Smooth**, **Music**, **Voice**, 
 ## Supported Sites
 
 Works on any page with `<audio>`/`<video>` elements or Web Audio API usage, including embedded players in iframes (the processor is injected into all frames).
-DRM-protected streams can be processed where Chrome allows it: Spotify's encrypted player works; Netflix and Disney+ are untested.
+DRM-protected streams can be processed where Chrome allows it: Spotify's encrypted player works; Netflix trailers work, full Netflix and Disney+ playback is untested.
 
 ## Privacy
 

@@ -323,3 +323,4 @@ autoplay); tabs opened before an extension update; branded Chrome.
   centred and on whole device pixels (1 px minor / 2 px major, scaled by DPR)
   instead of fractional positions that rendered 1–2 px wide.
 - [x] Manual release check (2026-12-06): Spotify, Twitch and YouTube work in the user's Chrome.
+- [x] Netflix title-page trailer: processing, meters and curve correct (user screenshot, 2026-12-06). Full protected Netflix playback still unverified.
