@@ -36,7 +36,8 @@ def text(canvas,x,y,title,sub):
     return y
 
 def popup(shot,h=720):
-    p=Image.open(ROOT+'deb/'+shot).convert('RGB').crop(BOX)
+    p=Image.open(ROOT+'deb/'+shot).convert('RGB')
+    if p.width>1000: p=p.crop(BOX)   # full-screen capture: cut the window out
     return p.resize((round(p.width*h/p.height),h),Image.LANCZOS), p
 
 def make(name,shot,title,sub,inset=False):
@@ -56,3 +57,5 @@ make('store_2_never_clips.png','Screenshot 2026-12-06 155048.png',
      'Louder, but\nnever clipping','Normalize Output keeps the loudest\npeaks just below 0 dB, even with\n+26 dB of makeup gain.')
 make('store_3_see_it_work.png','Screenshot 2026-12-06 153814.png',
      'See exactly what\nit is doing','Live input/output meters and a\ntransfer curve with the soft knee\nhighlighted.',inset=True)
+make('store_4_presets.png','popup_music.png',
+     'A preset for\nevery kind of audio','Smooth, Music, Voice and Aggressive,\nor fine-tune and save your own.\nThe knee is shown on the curve.')
