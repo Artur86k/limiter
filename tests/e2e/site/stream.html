@@ -1,0 +1,9 @@
+<!DOCTYPE html><html><body><h3>Live stream in an audio element</h3><audio id="a" autoplay></audio><script>
+const ctx = new AudioContext();
+const osc = ctx.createOscillator(); osc.frequency.value = 440;
+const g = ctx.createGain(); g.gain.value = 0.9;   // about -1 dBFS
+const dst = ctx.createMediaStreamDestination();
+osc.connect(g).connect(dst); osc.start();
+const a = document.getElementById('a'); a.srcObject = dst.stream; a.play().catch(() => {});
+window.remoteReady = true;
+</script></body></html>

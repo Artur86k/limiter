@@ -15,3 +15,7 @@ codex session.txt
 # Debug screenshots and generated store screenshot
 deb/
 store_screenshot_1280x800.png
+
+node_modules/
+tests/e2e/*.png
+tests/e2e/sites/

@@ -1,0 +1,6 @@
+<!DOCTYPE html><html><body><h1>webaudio</h1><script>
+const ctx=new AudioContext();const osc=ctx.createOscillator();osc.frequency.value=330;const g=ctx.createGain();
+osc.connect(g);g.connect(ctx.destination);osc.start();
+setInterval(()=>{const t=(performance.now()/1000)%2;g.gain.value=t<0.4?0.95:0.03;},20);
+window.ctxState=()=>ctx.state;
+</script></body></html>

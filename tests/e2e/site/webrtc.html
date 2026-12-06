@@ -1,0 +1,16 @@
+<!DOCTYPE html><html><body><h3>WebRTC loopback</h3><audio id="a" autoplay></audio><script>
+(async () => {
+  const ctx = new AudioContext();
+  const osc = ctx.createOscillator(); osc.frequency.value = 440;
+  const g = ctx.createGain(); g.gain.value = 0.03;           // about -30 dBFS (quiet: headful test plays aloud)
+  const dst = ctx.createMediaStreamDestination();
+  osc.connect(g).connect(dst); osc.start();
+  const pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection(); window.pcs = [pc1, pc2]; window.srcCtx = ctx;
+  pc1.onicecandidate = e => e.candidate && pc2.addIceCandidate(e.candidate);
+  pc2.onicecandidate = e => e.candidate && pc1.addIceCandidate(e.candidate);
+  pc2.ontrack = e => { const a = document.getElementById('a'); a.srcObject = e.streams[0]; a.play().catch(()=>{}); window.remoteReady = true; };
+  dst.stream.getTracks().forEach(t => pc1.addTrack(t, dst.stream));
+  await pc1.setLocalDescription(await pc1.createOffer()); await pc2.setRemoteDescription(pc1.localDescription);
+  await pc2.setLocalDescription(await pc2.createAnswer()); await pc1.setRemoteDescription(pc2.localDescription);
+})();
+</script></body></html>

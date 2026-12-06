@@ -1,0 +1,5 @@
+<!DOCTYPE html><title>detached</title><p>detached players</p>
+<script>
+const a = new Audio('test.wav'); a.loop = true; a.play();   // never in the DOM
+window.startSecond = () => { const v = document.createElement('video'); v.src = 'clicks.wav'; v.loop = true; v.volume = 1; v.play(); window.second = v; };
+</script>

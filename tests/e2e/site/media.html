@@ -1,0 +1,7 @@
+<!DOCTYPE html><html><body><h1>media</h1>
+<div id="a1box"><audio id="a1" src="test.wav" loop autoplay controls></audio></div>
+<div id="other"></div>
+<script>
+window.moveIt=()=>{const a=document.getElementById('a1');document.getElementById('other').appendChild(a);return a.paused;};
+window.addSecond=()=>{const a=document.createElement('audio');a.src='test.wav';a.loop=true;a.autoplay=true;document.body.appendChild(a);};
+</script></body></html>
