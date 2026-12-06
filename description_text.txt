@@ -2,6 +2,26 @@ Adaptive Audio Limiter tames sudden volume spikes and keeps playback levels cons
 
 Use one of the built-in presets (Smooth, Music, Voice, Aggressive) or fine-tune threshold, knee, ratio (from gentle compression to hard limiting), makeup gain and recovery time yourself, and save your own presets. Normalize Output keeps the loudest peaks just below full scale, so the extra loudness never clips, and Auto Recovery adapts how fast the volume returns after a peak to the kind of audio playing. Live input/output meters and a transfer curve show exactly what the limiter is doing.
 
-Works with HTML5 audio and video players (including web players that keep their player hidden from the page) and with sites that use the Web Audio API, including embedded players.
+Works with HTML5 audio and video players (including web players that keep their player hidden from the page, such as Spotify) and with sites that use the Web Audio API, including embedded players.
+
+WHAT'S NEW IN 1.2.0
+
+New features
+• Ratio control: anything from gentle compression to a hard brick-wall limit.
+• Presets: Smooth, Music, Voice and Aggressive, plus your own saved presets.
+• Auto Recovery: adapts the release to the audio, so bass and other low notes stay clean under heavy limiting.
+• Wider knee, up to 30 dB (was 6 dB), for very soft, transparent compression. The knee region is highlighted on the curve.
+• Works on Spotify's web player and other sites whose player is hidden from the page.
+
+Improvements
+• Meters never miss a short peak, animate smoothly, and the red peak marks hold for almost a second.
+• About half the CPU use while the window is open.
+• Fixed 0.5 ms lookahead: one control fewer, no audible delay.
+• Long status messages scroll inside a single line instead of resizing the window.
+• Sharper, more compact layout on high-resolution and scaled displays.
+
+Fixes
+• Normalize Output now lands exactly at full scale for every knee and ratio setting.
+• No stray coloured lines on silent meters at 125% and 150% display scaling.
 
 Privacy: all processing runs locally in your browser tab. The extension does not record or upload audio and does not collect personal data. Settings and presets are stored only in local browser storage.
