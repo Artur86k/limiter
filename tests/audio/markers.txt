@@ -1,0 +1,12 @@
+1.0 s  burst 0.05 ms
+2.0 s  burst 0.1 ms
+3.0 s  burst 0.2 ms
+4.0 s  burst 0.5 ms
+5.0 s  burst 1 ms
+6.0 s  burst 2 ms
+7.0 s  burst 5 ms
+8.0 s  burst 10 ms
+9.0 s  burst 20 ms
+10.0 s  burst 50 ms
+11.0 s  burst 100 ms
+12.0 s  burst 300 ms

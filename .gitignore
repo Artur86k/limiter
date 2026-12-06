@@ -1,2 +1,17 @@
 *.psd
 *.wav
+
+# Design/marketing assets (not part of the extension)
+bg_image.jpg
+Marquee_promo_tile.jpg
+Small_promo_tile.jpg
+Screenshot_SC.png
+Screenshot_YT.png
+
+# Dev/agent notes and session logs
+.claude/
+codex session.txt
+
+# Debug screenshots and generated store screenshot
+deb/
+store_screenshot_1280x800.png

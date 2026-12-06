@@ -11,12 +11,15 @@
       box-sizing: border-box;
     }
     
+    /* Width is fixed; the height follows the content. The thin see-through
+       strip at the popup's right edge on Windows is Chrome's own frame
+       (other extensions show it too), not this page. */
     body {
-      width: 450px;
+      width: 352px;
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
       color: #fff;
-      padding: 10px 12px;
+      padding: 8px 12px;
       overflow: hidden;
     }
 
@@ -24,7 +27,7 @@
       display: flex;
       align-items: center;
       gap: 6px;
-      margin-bottom: 5px;
+      margin-bottom: 4px;
     }
 
     .header svg {
@@ -38,6 +41,13 @@
       font-weight: 700;
     }
 
+    .version {
+      font-size: 9px;
+      font-weight: 500;
+      color: #64748b;
+      margin-left: 4px;
+    }
+
     .subtitle {
       color: #94a3b8;
       font-size: 9px;
@@ -47,7 +57,7 @@
     .top-bar {
       display: flex;
       gap: 6px;
-      margin-bottom: 6px;
+      margin-bottom: 5px;
       align-items: stretch;
     }
 
@@ -59,16 +69,38 @@
       padding: 4px 8px;
       display: flex;
       align-items: center;
+      /* Always one line: a message longer than the box scrolls sideways */
+      overflow: hidden;
+      min-width: 0;
     }
 
     #status {
       font-size: 10px;
       font-weight: 500;
+      line-height: 12px;
+      white-space: nowrap;
+      flex: none;
+    }
+
+    /* --status-shift (negative px) and the duration are set by setStatus() */
+    #status.scrolling {
+      animation: status-scroll var(--status-time, 6s) ease-in-out infinite alternate;
+    }
+
+    @keyframes status-scroll {
+      0%, 20% { transform: translateX(0); }
+      80%, 100% { transform: translateX(var(--status-shift, 0)); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #status { overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; }
+      #status.scrolling { animation: none; }
     }
 
     .status-inactive { color: #94a3b8; }
     .status-active { color: #10b981; }
     .status-error { color: #ef4444; }
+    .status-warn { color: #f59e0b; }
 
     .power-btn {
       display: flex;
@@ -105,12 +137,12 @@
       background: rgba(30, 41, 59, 0.5);
       border: 1px solid #334155;
       border-radius: 8px;
-      padding: 10px 12px;
-      margin-bottom: 8px;
+      padding: 8px 12px;
+      margin-bottom: 7px;
     }
 
     .control-group {
-      margin-bottom: 8px;
+      margin-bottom: 5px;
     }
 
     .control-group:last-child {
@@ -134,6 +166,60 @@
       font-weight: 600;
       font-size: 10px;
     }
+
+    .preset-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 7px;
+    }
+
+    .preset-select {
+      flex: 1;
+      min-width: 0;
+      background: #1e293b;
+      color: #e2e8f0;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 11px;
+      font-family: inherit;
+      cursor: pointer;
+      outline: none;
+    }
+
+    .preset-select:focus { border-color: #3b82f6; }
+
+    .preset-name {
+      flex: 1;
+      min-width: 0;
+      background: #0f172a;
+      color: #e2e8f0;
+      border: 1px solid #3b82f6;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 11px;
+      font-family: inherit;
+      outline: none;
+    }
+
+    .preset-name.invalid { border-color: #ef4444; }
+
+    .preset-btn {
+      background: #334155;
+      color: #cbd5e1;
+      border: none;
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s;
+    }
+
+    .preset-btn:hover:not(:disabled) { background: #3b82f6; color: #fff; }
+    .preset-btn:disabled { opacity: 0.4; cursor: default; }
     
     input[type="range"] {
       width: 100%;
@@ -175,20 +261,20 @@
       margin: -1px 3px 0;
     }
 
+    /* Widths and positions are set by layoutSliderTicks() in popup.js */
     .slider-tick {
       position: absolute;
-      width: 1px;
       height: 3px;
-      background: #2a3548;
+      background: #334155;
       top: 0;
     }
 
     .slider-tick-major {
-      width: 2px;
-      background: #3d4d63;
+      background: #4b5b73;
     }
 
     .plot-box {
+      position: relative;
       background: #080c14;
       border: 1px solid #334155;
       border-radius: 6px;
@@ -199,23 +285,40 @@
 
     #plotCanvas {
       width: 100%;
-      height: 160px;
+      height: 138px;
       display: block;
+    }
+
+    /* L/R level dots over the plot: moved with transform every frame, so the
+       canvas (grid, labels, curve) is redrawn only when a setting changes */
+    .plot-dot {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 6px;
+      height: 6px;
+      margin: -3px 0 0 -3px;
+      border-radius: 50%;
+      border: 1px solid #ffffff44;
+      box-sizing: border-box;
+      will-change: transform;
+      pointer-events: none;
+      visibility: hidden;
     }
     
     .meters {
       background: rgba(30, 41, 59, 0.5);
       border: 1px solid #334155;
       border-radius: 6px;
-      padding: 8px 10px;
-      margin-bottom: 8px;
+      padding: 7px 10px;
+      margin-bottom: 7px;
     }
 
     .meter-group {
       display: flex;
       align-items: center;
       gap: 6px;
-      margin-bottom: 6px;
+      margin-bottom: 5px;
     }
 
     .meter-group:last-child {
@@ -318,6 +421,8 @@
     }
 
     .meter-track {
+      /* moving a tick re-lays out only this track */
+      contain: layout paint;
       flex: 1;
       height: 6px;
       background: #1e293b;
@@ -325,23 +430,41 @@
       position: relative;
     }
 
+    /* Meters move only with transform (no layout, no repaint per frame):
+       the gradient bar is fixed and a track-coloured cover slides off it;
+       the peak layer spans the track and carries the red tick at its left. */
     .meter-bar {
-      height: 100%;
-      width: 0%;
+      position: absolute;
+      inset: 0;
       background: linear-gradient(90deg, #10b981 0%, #10b981 60%, #f59e0b 80%, #ef4444 100%);
     }
 
+    .meter-cover {
+      position: absolute;
+      /* 1px beyond the track (which clips it): the cover is its own layer and
+         at fractional display scaling its edges can round differently from
+         the bar's, leaving a sliver of gradient visible */
+      inset: -1px 0;
+      background: #1e293b;
+      transform: translateX(0%);
+      will-change: transform;
+    }
+
+    /* Red peak tick: exactly 2 device pixels wide at any display scaling.
+       popup.js sets --tick-w to 2/devicePixelRatio px and moves the tick with
+       `left` (not transform), so Chrome snaps its edges to whole pixels. */
     .meter-peak {
       position: absolute;
       top: 0;
       bottom: 0;
-      width: 2px;
+      left: 0;
+      width: var(--tick-w, 2px);
+      margin-left: calc(var(--tick-w, 2px) / -2);
       background: #ef4444;
-      left: 0%;
-      transform: translateX(-1px);
     }
 
     .meter-db {
+      contain: layout paint;
       font-family: 'Courier New', monospace;
       font-size: 9px;
       font-weight: 600;
@@ -367,6 +490,13 @@
       flex: 1;
       width: auto;
       margin: 0;
+    }
+
+    .switches {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      flex-shrink: 0;
     }
 
     .auto-gain {
@@ -436,21 +566,21 @@
       <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
     </svg>
     <div>
-      <h1>Adaptive Audio Limiter</h1>
-      <div class="subtitle">Processing page audio in real-time</div>
+      <h1>Adaptive Audio Limiter<span id="version" class="version"></span></h1>
+      <div class="subtitle">Real-time volume limiter for page audio</div>
     </div>
   </div>
 
   <div class="top-bar">
     <div class="status-bar">
-      <div id="status" class="status-inactive">Ready - Click to activate</div>
+      <div id="status" class="status-inactive">Ready — click the power button to start</div>
     </div>
-    <button id="powerBtn" class="power-btn inactive">
+    <button id="powerBtn" class="power-btn inactive" title="Turn the limiter on">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
         <line x1="12" y1="2" x2="12" y2="12"></line>
       </svg>
-      <span id="powerText">Activate</span>
+      <span id="powerText">Off</span>
     </button>
   </div>
 
@@ -461,7 +591,7 @@
         <div class="meter-row">
           <span class="meter-ch">L</span>
           <div class="meter-track"><div id="inBarL" class="meter-bar"></div><div id="inPeakL" class="meter-peak"></div></div>
-          <span id="inDbL" class="meter-db">-∞dB</span>
+          <span id="inDbL" class="meter-db">−∞ dB</span>
         </div>
         <div class="meter-ticks-row">
           <div class="meter-ticks-pad"></div>
@@ -471,7 +601,7 @@
         <div class="meter-row">
           <span class="meter-ch">R</span>
           <div class="meter-track"><div id="inBarR" class="meter-bar"></div><div id="inPeakR" class="meter-peak"></div></div>
-          <span id="inDbR" class="meter-db">-∞dB</span>
+          <span id="inDbR" class="meter-db">−∞ dB</span>
         </div>
       </div>
     </div>
@@ -485,7 +615,7 @@
         <div class="meter-row">
           <span class="meter-ch">L</span>
           <div class="meter-track"><div id="outBarL" class="meter-bar"></div><div id="outPeakL" class="meter-peak"></div></div>
-          <span id="outDbL" class="meter-db">-∞dB</span>
+          <span id="outDbL" class="meter-db">−∞ dB</span>
         </div>
         <div class="meter-ticks-row">
           <div class="meter-ticks-pad"></div>
@@ -495,16 +625,32 @@
         <div class="meter-row">
           <span class="meter-ch">R</span>
           <div class="meter-track"><div id="outBarR" class="meter-bar"></div><div id="outPeakR" class="meter-peak"></div></div>
-          <span id="outDbR" class="meter-db">-∞dB</span>
+          <span id="outDbR" class="meter-db">−∞ dB</span>
         </div>
       </div>
     </div>
   </div>
 
   <div class="control-panel">
+    <div class="preset-row">
+      <select id="presetSelect" class="preset-select" title="Preset">
+        <option value="custom">Custom</option>
+        <optgroup label="Presets">
+          <option value="smooth">Smooth</option>
+          <option value="music">Music</option>
+          <option value="voice">Voice</option>
+          <option value="aggressive">Aggressive</option>
+        </optgroup>
+        <optgroup label="My presets" id="userPresetsGroup" hidden></optgroup>
+      </select>
+      <input id="presetName" class="preset-name" type="text" maxlength="30" placeholder="Name for this preset" hidden>
+      <button id="savePresetBtn" class="preset-btn" disabled title="Save the current settings as a preset">Save</button>
+      <button id="cancelPresetBtn" class="preset-btn" title="Cancel" hidden>Cancel</button>
+      <button id="deletePresetBtn" class="preset-btn" disabled title="Delete the selected preset">Delete</button>
+    </div>
     <div class="control-group">
       <div class="control-header">
-        <span class="control-label">Saturation Level</span>
+        <span class="control-label" title="Level where limiting starts">Threshold</span>
         <span id="satValue" class="control-value blue">-8.0 dB</span>
       </div>
       <input type="range" id="satLevel" min="-30" max="0" step="0.1" value="-8">
@@ -515,12 +661,20 @@
         <span class="control-label">Knee</span>
         <span id="kneeValue" class="control-value blue">6.0 dB</span>
       </div>
-      <input type="range" id="kneeWidth" min="0" max="6" step="0.1" value="6">
+      <input type="range" id="kneeWidth" min="0" max="30" step="0.5" value="6">
     </div>
 
     <div class="control-group">
       <div class="control-header">
-        <span class="control-label">Output Gain</span>
+        <span class="control-label" title="How strongly the level above the threshold is reduced. 4:1 lets 1 dB through for every 4 dB above the threshold; ∞:1 is a limiter (nothing passes the threshold). The loudest possible input never exceeds 0 dB with Normalize Output on.">Ratio</span>
+        <span id="ratioValue" class="control-value blue">∞:1</span>
+      </div>
+      <input type="range" id="ratio" min="0" max="9" step="1" value="9">
+    </div>
+
+    <div class="control-group">
+      <div class="control-header">
+        <span class="control-label" title="Gain added after limiting to restore loudness. Set automatically while Normalize Output is on">Makeup Gain</span>
         <span id="gainValue" class="control-value green">+8.0 dB</span>
       </div>
       <input type="range" id="outputGain" min="0" max="30" step="0.1" value="8">
@@ -528,15 +682,7 @@
 
     <div class="control-group">
       <div class="control-header">
-        <span class="control-label">Lookahead Time</span>
-        <span id="lookValue" class="control-value purple">1.5 ms</span>
-      </div>
-      <input type="range" id="lookahead" min="0" max="20" step="0.1" value="1.5">
-    </div>
-
-    <div class="control-group">
-      <div class="control-header">
-        <span class="control-label">Min Recovery Time</span>
+        <span id="recLabel" class="control-label" title="How quickly the volume comes back after a loud peak">Min Recovery Time</span>
         <span id="recValue" class="control-value amber">150 ms</span>
       </div>
       <input type="range" id="minRecovery" min="1" max="1000" step="1" value="150">
@@ -544,12 +690,21 @@
   </div>
 
   <div class="plot-row">
-    <div class="auto-gain">
-      <label class="toggle">
-        <input type="checkbox" id="autoGain" checked>
-        <div class="toggle-track"></div>
-      </label>
-      <span class="auto-gain-label">Normalize<br>Output</span>
+    <div class="switches">
+      <div class="auto-gain" title="Set Makeup Gain automatically to match the threshold, so the loudest peaks reach 0 dB without clipping">
+        <label class="toggle">
+          <input type="checkbox" id="autoGain" checked>
+          <div class="toggle-track"></div>
+        </label>
+        <span class="auto-gain-label">Normalize<br>Output</span>
+      </div>
+      <div class="auto-gain" title="Short peaks recover at the set time; sustained loud passages (and bass) recover up to 5x slower, which avoids pumping. Off: the recovery time is used exactly as set.">
+        <label class="toggle">
+          <input type="checkbox" id="autoRecovery" checked>
+          <div class="toggle-track"></div>
+        </label>
+        <span class="auto-gain-label">Auto<br>Recovery</span>
+      </div>
     </div>
     <div class="plot-box">
       <canvas id="plotCanvas"></canvas>

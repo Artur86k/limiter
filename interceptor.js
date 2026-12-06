@@ -8,7 +8,13 @@
     connections: new Map(), // AudioContext -> [{ node, output, input }]
     origConnect: AudioNode.prototype.connect,
     // Called by processor.js when limiter is active and a new node connects to destination
-    onNewDestinationConnection: null
+    onNewDestinationConnection: null,
+    // Media elements that have called play(), as WeakRefs. Players such as
+    // Spotify's keep their <video>/<audio> out of the DOM, where
+    // querySelectorAll never finds them.
+    mediaElements: new Set(),
+    // Called by processor.js (while active) before an element starts playing
+    onMediaPlay: null
   };
   window.__audioLimiterInterceptor = data;
 
@@ -26,6 +32,20 @@
     Object.setPrototypeOf(Patched, Orig);
     window[name] = Patched;
   });
+
+  // Patch play() to register every media element that plays, in the DOM or not
+  const origPlay = HTMLMediaElement.prototype.play;
+  const registered = new WeakSet();
+  HTMLMediaElement.prototype.play = function(...args) {
+    if (!registered.has(this)) {
+      registered.add(this);
+      data.mediaElements.add(new WeakRef(this));
+    }
+    if (data.onMediaPlay) {
+      try { data.onMediaPlay(this); } catch (e) {}
+    }
+    return origPlay.apply(this, args);
+  };
 
   // Patch connect to track which nodes connect to AudioDestinationNode
   AudioNode.prototype.connect = function(target, ...args) {

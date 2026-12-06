@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Limiter 1.2.0 Signal Map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an engineering review sheet for one release
+   IDEA the extension's own dark popup, unfolded into its wiring diagram
+   PICTURE full-width block diagram of all four execution contexts, then the worklet's per-sample chain, then a live replica of plot + meters
+   COLOUR slate ground, popup blue for the audio path, green/amber for L/R, red for limits; light theme is the same on white
+   TYPE IBM Plex Sans for text, Plex Mono for numbers and code names
+   LAYOUT title + key figures across the top, diagrams full width (scroll on phones), replica: plot left, meters + controls right; stacks under 760px */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1120);--ink:light-dark(#0f172a,#e2e8f0);--mute:light-dark(#475569,#94a3b8);--line:light-dark(#cbd5e1,#1e293b);--panel:light-dark(#f1f5f9,#111a2e);--box:light-dark(#ffffff,#0f172a);--blue:light-dark(#1d4ed8,#60a5fa);--green:light-dark(#047857,#34d399);--amber:light-dark(#b45309,#fbbf24);--red:light-dark(#b91c1c,#f87171);--violet:light-dark(#6d28d9,#a78bfa)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,3.5vw,52px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4vw,44px);line-height:1.08;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+h2{font-size:24px;line-height:1.2;letter-spacing:-.01em;margin:0 0 6px}
+p{margin:0 0 12px;max-width:72ch}
+.lead{color:var(--mute);font-size:17px}
+code,.mono{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.92em}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin-top:20px}
+.figs div{background:var(--bg);padding:12px 14px}
+.figs b{display:block;font:500 clamp(22px,2.6vw,28px)/1.1 "IBM Plex Mono",monospace;white-space:nowrap}
+.figs span{color:var(--mute);font-size:14px}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+figure{margin:18px 0 0}
+figure svg{display:block;width:100%;min-width:900px;height:auto}
+figcaption{color:var(--mute);font-size:14px;margin-top:8px;max-width:90ch}
+svg text{font-family:"IBM Plex Sans",sans-serif;font-size:13px;fill:currentColor}
+svg .m{font-family:"IBM Plex Mono",monospace;font-size:12px}
+svg .s{font-size:12px;fill:var(--mute)}
+svg .lane{font-size:13px;font-weight:600;fill:var(--mute)}
+svg .t{font-weight:600}
+.alt{background:var(--panel)}
+.rep{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:28px;margin-top:18px;align-items:start}
+.fig{position:relative;height:300px;background:#0f172a;border-radius:8px}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.meters{background:#0f172a;color:#cbd5e1;border-radius:8px;padding:14px 14px 10px;font-size:13px}
+.mrow{display:grid;grid-template-columns:3.2em minmax(0,1fr) 5.4em;gap:8px;align-items:center;margin:6px 0}
+.mrow em{font-style:normal;color:#94a3b8}
+.mrow output{font-family:"IBM Plex Mono",monospace;text-align:right;white-space:nowrap}
+.track{position:relative;height:9px;background:#1e293b;border-radius:2px;overflow:hidden}
+.bar{position:absolute;inset:0 auto 0 0;width:0;background:linear-gradient(90deg,#10b981 0 80%,#f59e0b 80% 88.9%,#ef4444 88.9%)}
+.bar{background-size:var(--full,100%) 100%}
+.pk{position:absolute;top:0;bottom:0;width:2px;background:#ef4444;left:0}
+.scale{position:relative;height:16px;margin:0 5.4em 0 3.2em;padding:0 8px;font:11px "IBM Plex Mono",monospace;color:#64748b}
+.scale span{position:absolute;transform:translateX(-50%)}
+.ctl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin-top:16px}
+.ctl label{display:grid;gap:2px;font-size:14px;color:var(--mute)}
+.ctl label b{color:var(--ink);font-weight:500;font-family:"IBM Plex Mono",monospace;font-size:13px}
+input[type=range]{width:100%;height:28px;accent-color:#3b82f6}
+.chk{display:flex!important;align-items:center;gap:8px;min-height:44px}
+.chk input{width:20px;height:20px;accent-color:#3b82f6}
+button{font:500 15px "IBM Plex Sans",sans-serif;min-height:44px;padding:0 16px;border-radius:6px;border:1px solid var(--line);background:var(--box);color:var(--ink);cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.note{font-size:13px;color:var(--mute);margin-top:10px}
+table{border-collapse:collapse;width:100%;font-size:15px;margin-top:14px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute);font-size:14px}
+td.n{text-align:right;white-space:nowrap;font-family:"IBM Plex Mono",monospace;font-size:14px}
+.find{display:grid;grid-template-columns:repeat(auto-fit,minmax(18em,1fr));gap:18px;margin-top:16px}
+.find div{border-top:2px solid var(--line);padding-top:10px}
+.find div.w{border-top-color:var(--amber)}
+.find h3{font-size:16px;margin:0 0 4px}
+.find p{font-size:15px;margin:0}
+@media(max-width:760px){.rep{grid-template-columns:minmax(0,1fr)}.ctl{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);color:var(--mute)}}
+@media(prefers-reduced-motion:reduce){.flow{animation:none!important}}
+.flow{stroke-dasharray:6 8;animation:fl 1.2s linear infinite}
+@keyframes fl{to{stroke-dashoffset:-14}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<section class="band">
+<div class="wrap">
+<h1>Adaptive Audio Limiter 1.2.0: every block, every connection</h1>
+<p class="lead">Audio never leaves the page's audio thread: the limiter adds 0.5 ms of delay and one worklet per AudioContext. The popup only sends parameters and polls levels; spectral analysis is the one piece that runs on the page's main thread.</p>
+<div class="figs">
+<div><b>0.5 ms</b><span>lookahead, 24 samples at 48 kHz</span></div>
+<div><b>128</b><span>samples per worklet block (2.7 ms)</span></div>
+<div><b>8 ms</b><span>parameter glide time constant</span></div>
+<div><b>16 ms</b><span>worklet level reports (6 blocks)</span></div>
+<div><b>~30 /s</b><span>popup level polls (33 ms)</span></div>
+<div><b>0.000 dBFS</b><span>max output in all ceiling tests</span></div>
+</div>
+</div>
+</section>
+
+<section class="band" style="padding-top:0">
+<div class="wrap">
+<h2>System map: four execution contexts, three message paths</h2>
+<p>Blue is audio (sample-accurate, audio thread). Violet is control (parameters, start/stop). Green is metering. The dashed line is the bypass that replaces the limiter when it is switched off.</p>
+<div class="scroll">
+<figure>
+<svg viewBox="0 0 1200 640" role="img" aria-label="Block diagram: media elements and page Web Audio nodes feed an analyser and the limiter worklet before the destination; the popup sends parameters through bridge.js and processor.js and polls levels back the same way.">
+<defs>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--blue)"/></marker>
+<marker id="av" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--violet)"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--green)"/></marker>
+<marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--mute)"/></marker>
+</defs>
+<g fill="var(--panel)">
+<rect x="0" y="0" width="1200" height="236" rx="6"/>
+<rect x="0" y="248" width="1200" height="142" rx="6"/>
+<rect x="0" y="402" width="1200" height="78" rx="6"/>
+<rect x="0" y="492" width="1200" height="148" rx="6"/>
+</g>
+<text class="lane" x="16" y="22">Page AudioContext · audio thread</text>
+<text class="lane" x="240" y="270">Page main world · JS thread</text>
+<text class="lane" x="16" y="424">Isolated world</text>
+<text class="lane" x="16" y="514">Extension popup</text>
+
+<g fill="var(--box)" stroke="currentColor" stroke-opacity=".35">
+<rect x="20" y="62" width="140" height="62" rx="5"/>
+<rect x="200" y="62" width="150" height="62" rx="5"/>
+<rect x="390" y="62" width="140" height="62" rx="5"/>
+<rect x="570" y="62" width="160" height="62" rx="5"/>
+<rect x="770" y="54" width="190" height="78" rx="5" stroke="var(--blue)" stroke-opacity="1" stroke-width="2"/>
+<rect x="1010" y="62" width="170" height="62" rx="5"/>
+<rect x="20" y="166" width="180" height="56" rx="5"/>
+<rect x="20" y="296" width="200" height="66" rx="5"/>
+<rect x="560" y="296" width="190" height="66" rx="5"/>
+<rect x="880" y="296" width="230" height="66" rx="5"/>
+<rect x="880" y="416" width="230" height="52" rx="5"/>
+<rect x="20" y="540" width="200" height="78" rx="5"/>
+<rect x="300" y="540" width="200" height="78" rx="5"/>
+<rect x="590" y="540" width="200" height="78" rx="5"/>
+<rect x="880" y="540" width="230" height="78" rx="5"/>
+</g>
+
+<text class="t" x="34" y="86">&lt;video&gt; / &lt;audio&gt;</text><text class="s" x="34" y="106">in DOM or detached</text>
+<text class="t" x="214" y="86">MediaElementSource</text><text class="s" x="214" y="106">one per element, once</text>
+<text class="t" x="404" y="86">mediaBus</text><text class="s" x="404" y="106">GainNode, sums all</text>
+<text class="t" x="584" y="86">AnalyserNode</text><text class="s" x="584" y="106">FFT 2048, smoothing 0.3</text>
+<text class="t" x="784" y="80">LimiterWorklet</text><text class="s" x="784" y="100">2 channels, speaker mix</text><text class="s" x="784" y="120">5.1 is down-mixed here</text>
+<text class="t" x="1024" y="86">destination</text><text class="s" x="1024" y="106">speakers</text>
+<text class="t" x="34" y="190">Page Web Audio nodes</text><text class="s" x="34" y="210">games, players, synths</text>
+<text class="t" x="34" y="320">interceptor.js</text><text class="s" x="34" y="340">patches AudioContext and</text><text class="s m" x="34" y="355">connect, play()</text>
+<text class="t" x="574" y="320">Spectral loop (timer)</text><text class="s" x="574" y="340">centroid, low energy</text><text class="s" x="574" y="355">0–200 Hz, RMS</text>
+<text class="t" x="894" y="320">processor.js handler</text><text class="s" x="894" y="340">peak since last poll per chain,</text><text class="s" x="894" y="355">max over chains, reset on read</text>
+<text class="t" x="894" y="440">bridge.js</text><text class="s" x="894" y="458">runtime ↔ window.postMessage</text>
+<text class="t" x="34" y="564">Sliders + switches</text><text class="s" x="34" y="584">sendParams on input</text><text class="s" x="34" y="602">saved to storage</text>
+<text class="t" x="314" y="564">Level poll</text><text class="s" x="314" y="584">getLevels every 33 ms,</text><text class="s" x="314" y="602">no peak lost between polls</text>
+<text class="t" x="604" y="564">Level meters</text><text class="s" x="604" y="584">red tick holds 900 ms, bar 80</text><text class="s" x="604" y="602">120 dB/s fall, transform only</text>
+<text class="t" x="894" y="564">Transfer plot</text><text class="s" x="894" y="584">curve redrawn on setting change;</text><text class="s" x="894" y="602">dots = input peaks on curve</text>
+
+<g fill="none" stroke="var(--blue)" stroke-width="2" marker-end="url(#ab)">
+<path d="M160 93H198"/><path d="M350 93H388"/><path d="M530 93H568"/><path d="M730 93H768"/><path d="M960 93H1008"/>
+<path d="M200 194H650V126"/>
+</g>
+<path class="flow" d="M960 93H1008" stroke="var(--blue)" stroke-width="2" fill="none" opacity=".5"/>
+<path d="M460 62V38H1095V60" fill="none" stroke="var(--blue)" stroke-width="1.6" stroke-dasharray="5 5" marker-end="url(#ab)"/>
+<text class="s" x="620" y="33">Off: bus → destination (chain destroyed)</text>
+<text class="s" x="260" y="186">connect(destination) rerouted</text>
+<text class="s" x="260" y="214">one analyser + worklet per AudioContext</text>
+<path d="M120 296V224" fill="none" stroke="var(--violet)" stroke-width="1.6" stroke-dasharray="4 4" marker-end="url(#av)"/>
+<text class="s" x="130" y="284">reroutes, registers players</text>
+
+<g fill="none" stroke="var(--mute)" stroke-width="1.6" marker-end="url(#ak)">
+<path d="M610 126V294"/>
+<path d="M750 312H800V134"/>
+</g>
+<text class="s m" x="620" y="226">getFloatTimeDomainData</text><text class="s m" x="620" y="242">getByteFrequencyData</text>
+<text class="s" x="810" y="226">'spectral' 30/s,</text><text class="s" x="810" y="242">only with Auto Recovery</text>
+
+<path d="M1000 294V136" fill="none" stroke="var(--violet)" stroke-width="2" marker-end="url(#av)"/>
+<path d="M1060 136V294" fill="none" stroke="var(--green)" stroke-width="2" marker-end="url(#ag)"/>
+<text class="s" x="1008" y="160" text-anchor="end">'params'</text>
+<text class="s" x="1068" y="160">'levels'</text><text class="s" x="1068" y="176">every 16 ms,</text><text class="s" x="1068" y="192">max-held</text>
+
+<path d="M960 414V364" fill="none" stroke="var(--violet)" stroke-width="2" marker-end="url(#av)"/>
+<path d="M1040 364V414" fill="none" stroke="var(--green)" stroke-width="2" marker-end="url(#ag)"/>
+<path d="M120 538V436H878" fill="none" stroke="var(--violet)" stroke-width="2" marker-end="url(#av)"/>
+<text class="s" x="300" y="430">updateParams / start / stop · chrome.tabs.sendMessage, all active frames</text>
+<path d="M878 456H430V538" fill="none" stroke="var(--green)" stroke-width="2" marker-start="url(#ag)" marker-end="url(#ag)"/>
+<text class="s" x="440" y="474">getLevels ↔ {inL, inR, outL, outR}</text>
+<path d="M500 570H588" fill="none" stroke="var(--green)" stroke-width="2" marker-end="url(#ag)"/>
+<path d="M500 600H540V628H990V620" fill="none" stroke="var(--green)" stroke-width="2" marker-end="url(#ag)"/>
+<path d="M220 524H990V538" fill="none" stroke="var(--violet)" stroke-width="1.6" stroke-dasharray="4 4" marker-end="url(#av)"/>
+<text class="s" x="600" y="520">slider values draw the curve</text>
+</svg>
+<figcaption>Activation only re-routes <code>mediaBus</code>; elements are captured once and stay captured, so switching off/on never re-creates sources. A page's own AudioContexts get their own analyser + worklet; their connections to <code>destination</code> are moved onto the chain and restored on Off.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="band alt">
+<div class="wrap">
+<h2>Inside the worklet: one sample, start to finish</h2>
+<p>The detector looks at the undelayed input; the gain is applied to the signal 0.5 ms later, so attack is complete before the peak arrives. The ceiling guard is the last word on every sample.</p>
+<div class="scroll">
+<figure>
+<svg viewBox="0 0 1200 380" role="img" aria-label="Worklet per-sample chain: peak detector, fast envelope with hold, slow Auto Recovery envelope, max, gain computer with threshold, knee, ratio and ceiling, makeup, ceiling guard against the delayed sample, multiply, output.">
+<defs>
+<marker id="b2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--blue)"/></marker>
+<marker id="k2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--mute)"/></marker>
+<marker id="v2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--violet)"/></marker>
+</defs>
+<g fill="var(--box)" stroke="currentColor" stroke-opacity=".35">
+<rect x="10" y="80" width="90" height="236" rx="5"/>
+<rect x="140" y="92" width="120" height="58" rx="5"/>
+<rect x="300" y="80" width="190" height="82" rx="5"/>
+<rect x="300" y="190" width="190" height="82" rx="5" stroke="var(--amber)" stroke-opacity="1" stroke-width="2"/>
+<rect x="530" y="140" width="70" height="56" rx="5"/>
+<rect x="640" y="112" width="190" height="112" rx="5"/>
+<rect x="870" y="140" width="96" height="56" rx="5"/>
+<rect x="140" y="292" width="826" height="48" rx="5"/>
+<rect x="1000" y="140" width="110" height="56" rx="5" stroke="var(--red)" stroke-opacity="1" stroke-width="2"/>
+</g>
+<circle cx="1150" cy="316" r="20" fill="var(--box)" stroke="var(--blue)" stroke-width="2"/>
+<text x="1150" y="321" text-anchor="middle" class="t">×</text>
+<text class="t" x="24" y="190">input</text><text class="s" x="24" y="208">L, R</text>
+<text class="t" x="152" y="116">peak</text><text class="s m" x="152" y="136">max(|L|,|R|)</text>
+<text class="t" x="312" y="102">fast envelope</text><text class="s" x="312" y="122">instant attack, hold 5 ms</text><text class="s" x="312" y="140">(auto: 5–200 ms), release</text><text class="s" x="312" y="156">τ = recovery (auto: ×1–5)</text>
+<text class="t" x="312" y="212">slow envelope</text><text class="s" x="312" y="232">Auto Recovery only: charges</text><text class="s" x="312" y="248">τ 50 ms while peak ≥ ½·fast,</text><text class="s" x="312" y="264">releases τ = 5 × recovery</text>
+<text class="t" x="545" y="173">max</text>
+<text class="t" x="652" y="134">gain computer</text><text class="s" x="652" y="154">threshold, soft knee,</text><text class="s" x="652" y="172">slope = 1 − 1/ratio,</text><text class="s" x="652" y="190">ceiling = curve at 0 dBFS</text><text class="s" x="652" y="208">params glide 8 ms</text>
+<text class="t" x="882" y="164">× makeup</text><text class="s" x="882" y="184">gain</text>
+<text class="t" x="1012" y="164">ceiling</text><text class="s" x="1012" y="184">guard</text>
+<text class="t" x="154" y="314">ring buffer · 0.5 ms delay</text><text class="s" x="154" y="332">24 samples at 48 kHz; the delayed sample is checked by the guard and multiplied</text>
+<text class="s" x="1128" y="360">out L, R</text>
+<g fill="none" stroke="var(--blue)" stroke-width="2" marker-end="url(#b2)">
+<path d="M100 121H138"/><path d="M260 121H298"/><path d="M490 121H512V158H528"/><path d="M490 231H512V178H528"/>
+<path d="M600 168H638"/><path d="M830 168H868"/><path d="M966 168H998"/><path d="M1110 168H1150V294"/>
+<path d="M100 316H138"/><path d="M966 316H1128"/>
+<path d="M395 162V188"/>
+</g>
+<path d="M1055 292V200" fill="none" stroke="var(--mute)" stroke-width="1.6" marker-end="url(#k2)"/>
+<text class="s" x="1062" y="262">delayed peak</text>
+<path d="M395 20V78" fill="none" stroke="var(--mute)" stroke-width="1.6" marker-end="url(#k2)"/>
+<text class="s" x="405" y="40">'spectral': centroid, low energy, RMS → hold and release factors</text>
+<path d="M735 60V110" fill="none" stroke="var(--violet)" stroke-width="1.6" marker-end="url(#v2)"/>
+<text class="s" x="745" y="72">'params' set targets</text>
+<text class="s" x="140" y="70">in peak → meter</text><text class="s" x="870" y="250">out peak → meter</text>
+</svg>
+<figcaption>The limiter follows the higher of the two envelopes, so Auto Recovery can only add gain reduction, never let a peak through. Hold and release factors from the spectral loop are applied once per 128-sample block; everything else runs per sample.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>The popup's plot and meters, working</h2>
+<p>Same transfer formula, scale and meter ballistics as <code>popup.js</code>: levels arrive every 33 ms as the peak since the last poll, and bars, red ticks and the plot animate every display frame. Driven by a simulated drum-and-bed signal. The hollow ring is the real output (simplified detector); the popup draws only the filled dots.</p>
+<div class="rep">
+<div>
+<div class="fig"><canvas id="plot" aria-label="Transfer curve with level dots"></canvas></div>
+<p class="note">Axes −80…0 dBFS. Dots: input peak placed on the static curve (green L, amber R). Ring: measured output, shown here only.</p>
+</div>
+<div>
+<div class="meters" aria-label="Level meters">
+<div class="mrow"><em>In L</em><div class="track"><div class="bar" id="b-inL"></div><div class="pk" id="p-inL"></div></div><output id="d-inL">−∞ dB</output></div>
+<div class="mrow"><em>In R</em><div class="track"><div class="bar" id="b-inR"></div><div class="pk" id="p-inR"></div></div><output id="d-inR">−∞ dB</output></div>
+<div class="scale" id="scale"></div>
+<div class="mrow"><em>Out L</em><div class="track"><div class="bar" id="b-outL"></div><div class="pk" id="p-outL"></div></div><output id="d-outL">−∞ dB</output></div>
+<div class="mrow"><em>Out R</em><div class="track"><div class="bar" id="b-outR"></div><div class="pk" id="p-outR"></div></div><output id="d-outR">−∞ dB</output></div>
+</div>
+<div class="ctl">
+<label for="thr">Threshold <b id="thrV"></b><input id="thr" type="range" min="-30" max="0" step="0.5" value="-8"></label>
+<label for="knee">Knee <b id="kneeV"></b><input id="knee" type="range" min="0" max="30" step="0.5" value="6"></label>
+<label for="ratio">Ratio <b id="ratioV"></b><input id="ratio" type="range" min="0" max="9" step="1" value="9"></label>
+<label for="gain">Makeup Gain <b id="gainV"></b><input id="gain" type="range" min="0" max="30" step="0.5" value="8"></label>
+<label for="rec">Min Recovery <b id="recV"></b><input id="rec" type="range" min="10" max="1000" step="10" value="150"></label>
+<label class="chk" for="norm"><input id="norm" type="checkbox" checked> Normalize Output</label>
+</div>
+<button id="run" type="button" style="margin-top:10px">Pause signal</button>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band alt">
+<div class="wrap">
+<h2>Where the time and CPU go</h2>
+<table class="stack">
+<thead><tr><th>Stage</th><th>Runs</th><th>Rate</th><th>Cost per run</th></tr></thead>
+<tbody>
+<tr><td>Worklet sample loop</td><td>audio thread</td><td class="n">48 000 /s</td><td>max, compare, multiply; <code>Math.pow</code> only above threshold at finite ratio, <code>log10</code> only inside the knee</td></tr>
+<tr><td>Worklet block setup</td><td>audio thread</td><td class="n">375 /s</td><td>parameter glides, 6 <code>Math.pow</code>, two <code>exp</code> for release</td></tr>
+<tr><td>Spectral loop</td><td>page main thread</td><td class="n">30 /s</td><td>2 analyser reads + 1024-bin loop, per chain; a timer (no page frames), only while Auto Recovery is on, keeps running in background tabs</td></tr>
+<tr><td>Level report</td><td>audio → main</td><td class="n">≈62 /s</td><td>one small <code>postMessage</code> per chain, also while the popup is closed; max-held in <code>processor.js</code> until the next poll</td></tr>
+<tr><td>Level poll</td><td>popup ↔ page</td><td class="n">≈30 /s</td><td>4 hops (popup → bridge → processor → bridge → popup), about 1 ms round trip, only while the popup is open; never waits on itself</td></tr>
+<tr><td>Meter + plot draw</td><td>popup</td><td class="n">≤ 70 /s</td><td>transform moves of 4 bar covers, 4 red ticks and 2 plot dots, only when they change; canvas redrawn only when a setting changes; dB text ≤ 16 /s while falling</td></tr>
+</tbody>
+</table>
+<div class="find">
+<div><h3>Added latency: 0.5 ms</h3><p>The only delay in the audio path. The analyser passes audio through without buffering.</p></div>
+<div><h3>No peak is missed</h3><p>Each 16 ms report is the true maximum of its samples, and <code>processor.js</code> keeps the maximum until the popup reads it. Test: 28 of 28 short 0 dBFS clicks reached the meters, against 0–1 before the fix. Meter delay is 16–50 ms.</p></div>
+<div class="w"><h3>Plot dots are not the output</h3><p>A dot is the input peak placed on the static curve. During recovery the real output is lower; the ring in the replica shows the gap.</p></div>
+<div><h3>CPU: popup about 10× lighter</h3><p>Measured per Chrome process: popup renderer 28.9 % → 2.6–6 %, 1877 → 135 layouts per 10 s; the page no longer renders frames for the spectral loop, which now also keeps running in background tabs.</p></div>
+</div>
+</div>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const RATIOS=[1,1.5,2,3,4,6,8,10,20,0];
+const P={thr:-8,knee:6,ri:9,gain:8,rec:150,norm:true};
+const slopeOf=r=>r>=1?1-1/r:1;
+const fmtR=r=>r===0?'∞:1':r+':1';
+const ceil0=()=>{const s=slopeOf(RATIOS[P.ri]),T=P.thr,K=P.knee;if(K>0&&-T<K/2){const x=K/2-T;return -s*x*x/(2*K)}return T*s};
+function sync(){
+  P.thr=+$('thr').value;P.knee=+$('knee').value;P.ri=+$('ratio').value;P.rec=+$('rec').value;P.norm=$('norm').checked;
+  const s=slopeOf(RATIOS[P.ri]);
+  if(P.norm){P.gain=-ceil0();$('gain').value=P.gain;$('gain').disabled=true}else{P.gain=+$('gain').value;$('gain').disabled=false}
+  $('thrV').textContent=P.thr.toFixed(1)+' dB';$('kneeV').textContent=P.knee.toFixed(1)+' dB';
+  $('ratioV').textContent=fmtR(RATIOS[P.ri]);$('gainV').textContent=P.gain.toFixed(1)+' dB'+(P.norm?' (auto)':'');$('recV').textContent=P.rec+' ms';
+}
+// popup.js transferOut, verbatim logic
+function tOut(i){
+  const sat=P.thr,knee=P.knee,slope=slopeOf(RATIOS[P.ri]);let o;
+  if(knee>0&&Math.abs(i-sat)<=knee/2){const x=i-(sat-knee/2);o=i-slope*(x*x)/(2*knee)}
+  else if(i>sat)o=i-slope*(i-sat);else o=i;
+  o=Math.min(o,ceil0());return Math.min(o+P.gain,0);
+}
+// static gain (dB) for an envelope level, as in the worklet (before makeup)
+const gDb=e=>{const sat=P.thr,knee=P.knee,slope=slopeOf(RATIOS[P.ri]);let o;
+  if(knee>0&&Math.abs(e-sat)<=knee/2){const x=e-(sat-knee/2);o=e-slope*(x*x)/(2*knee)}else if(e>sat)o=e-slope*(e-sat);else o=e;
+  return Math.min(o,ceil0())-e};
+['thr','knee','ratio','gain','rec','norm'].forEach(id=>$(id).addEventListener('input',sync));
+sync();
+
+// meter scale + ballistics (popup.js constants)
+const pct=db=>((Math.max(-80,Math.min(10,db))+80)/90)*100;
+$('scale').innerHTML=[-80,-60,-40,-20,0].map(d=>`<span style="left:${pct(d)}%">${d}</span>`).join('')+`<span style="left:100%;color:#ef4444">+10</span>`;
+const st={};for(const k of['inL','inR','outL','outR'])st[k]={bar:-Infinity,bt:0,pk:-Infinity,pt:0};
+function meter(k,db,now,dt){const s=st[k];
+  if(db>=s.bar){s.bar=db;s.bt=now}else if(now-s.bt>80)s.bar=Math.max(db,s.bar-120*dt);
+  if(db>=s.pk){s.pk=db;s.pt=now}else if(now-s.pt>900)s.pk=Math.max(db,s.pk-120*dt);
+  const w=pct(s.bar);$('b-'+k).style.width=w+'%';$('b-'+k).style.setProperty('--full',(w>0?10000/w:100)+'%');
+  $('p-'+k).style.left=pct(s.pk)+'%';const o=$('d-'+k);o.textContent=s.pk<=-80?'−∞ dB':s.pk.toFixed(1)+' dB';o.style.color=s.pk>0?'#ef4444':''}
+
+// simulated program: kick every 500 ms (L), snare every 1 s offset (R louder), bed -24 dBFS
+let t=0,env=0,hold=0,running=true;
+function block16(){ // one 16 ms worklet report: peaks over the interval
+  t+=0.016;const ph=t%0.5,ph2=(t+0.25)%1;
+  const kick=ph<0.12?-3-ph*60:-90,snare=ph2<0.08?-1-ph2*80:-90,bed=-24+3*Math.sin(t*1.7);
+  const inL=Math.max(bed,kick),inR=Math.max(bed-1,kick-2,snare);
+  const pk=Math.max(inL,inR);
+  if(pk>env){env=pk;hold=5}else if(hold>0)hold-=16;else{const d=Math.exp(-16/P.rec);env=20*Math.log10(Math.pow(10,env/20)*d+Math.pow(10,pk/20)*(1-d))}
+  const g=gDb(env)+P.gain;const cap=d=>Math.min(d+g,ceil0()+P.gain,0);
+  return{inL,inR,outL:cap(inL),outR:cap(inR)};
+}
+
+const cv=$('plot'),cx=cv.getContext('2d');let W=0,H=0;
+const fit=()=>{const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0)};
+const roPlot=new ResizeObserver(fit);roPlot.observe(cv);
+const PAD={L:40,R:14,T:14,B:26};
+const X=db=>PAD.L+((db+80)/80)*(W-PAD.L-PAD.R),Y=db=>PAD.T+((-db)/80)*(H-PAD.T-PAD.B);
+function draw(lv){
+  if(!W)return;cx.clearRect(0,0,W,H);cx.font='12px "IBM Plex Mono",monospace';cx.lineWidth=1;
+  for(let d=-80;d<=0;d+=10){cx.strokeStyle=d===0?'#334155':'#1a2235';
+    cx.beginPath();cx.moveTo(X(d)+.5,PAD.T);cx.lineTo(X(d)+.5,H-PAD.B);cx.stroke();
+    cx.beginPath();cx.moveTo(PAD.L,Y(d)+.5);cx.lineTo(W-PAD.R,Y(d)+.5);cx.stroke();
+    if(d%20===0){cx.fillStyle='#64748b';cx.textAlign='center';cx.fillText(d,X(d),H-8);cx.textAlign='right';cx.fillText(d,PAD.L-6,Y(d)+4)}}
+  cx.strokeStyle='#1e3a2a';cx.setLineDash([3,3]);cx.beginPath();cx.moveTo(X(-80),Y(-80));cx.lineTo(X(0),Y(0));cx.stroke();cx.setLineDash([]);
+  cx.strokeStyle='#3b82f6';cx.lineWidth=2;cx.beginPath();
+  for(let i=-80;i<=0;i+=0.5){const y=Y(Math.max(-80,tOut(i)));i===-80?cx.moveTo(X(i),y):cx.lineTo(X(i),y)}cx.stroke();
+  if(!lv)return;
+  const dot=(i,o,c,ring)=>{if(i<=-80)return;cx.beginPath();cx.arc(X(Math.max(-80,i)),Y(Math.max(-80,o)),ring?6:4,0,7);
+    if(ring){cx.strokeStyle=c;cx.lineWidth=1.5;cx.stroke()}else{cx.fillStyle=c;cx.fill()}};
+  dot(lv.inL,lv.outL,'#e2e8f0',true);
+  dot(lv.inL,tOut(lv.inL),'#10b981');dot(lv.inR,tOut(lv.inR),'#f59e0b');
+}
+let last=performance.now(),acc=0,lv=null,peakAcc=null;
+function frame(now){
+  const dt=Math.min(.1,(now-last)/1000);last=now;
+  if(running){acc+=dt;while(acc>=0.016){acc-=0.016;const b=block16();
+      peakAcc=peakAcc?{inL:Math.max(peakAcc.inL,b.inL),inR:Math.max(peakAcc.inR,b.inR),outL:Math.max(peakAcc.outL,b.outL),outR:Math.max(peakAcc.outR,b.outR)}:b}}
+  if(peakAcc&&(!lv||now-lv.t>=33)){lv={...peakAcc,t:now};peakAcc=null;for(const k of['inL','inR','outL','outR'])meter(k,lv[k],now,0)}
+  if(lv)for(const k of['inL','inR','outL','outR'])meter(k,lv[k],now,dt);
+  draw(lv);requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+$('run').addEventListener('click',()=>{running=!running;$('run').textContent=running?'Pause signal':'Play signal'});
+}
+</script>
+</body>
+</html>

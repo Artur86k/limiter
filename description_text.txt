@@ -1,0 +1,7 @@
+Adaptive Audio Limiter tames sudden volume spikes and keeps playback levels consistent across websites. It continuously analyzes the audio and applies smooth, real-time gain control, so quiet passages become easier to hear while loud peaks never jump out, all in a natural, barely noticeable way.
+
+Use one of the built-in presets (Smooth, Music, Voice, Aggressive) or fine-tune threshold, knee, ratio (from gentle compression to hard limiting), makeup gain and recovery time yourself, and save your own presets. Normalize Output keeps the loudest peaks just below full scale, so the extra loudness never clips, and Auto Recovery adapts how fast the volume returns after a peak to the kind of audio playing. Live input/output meters and a transfer curve show exactly what the limiter is doing.
+
+Works with HTML5 audio and video players (including web players that keep their player hidden from the page) and with sites that use the Web Audio API, including embedded players.
+
+Privacy: all processing runs locally in your browser tab. The extension does not record or upload audio and does not collect personal data. Settings and presets are stored only in local browser storage.

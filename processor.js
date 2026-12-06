@@ -4,26 +4,41 @@
 
 (function() {
   if (window.__audioLimiterProcessor) return;
-  window.__audioLimiterProcessor = true;
 
   const interceptor = window.__audioLimiterInterceptor;
   const origConnect = interceptor ? interceptor.origConnect : AudioNode.prototype.connect;
   const workletUrl = document.documentElement.dataset.audioLimiterWorkletUrl;
 
+  let isActive = false;
+  let wantActive = false; // cleared by deactivate(); lets in-flight async work bail out
+
+  // Build id of the extension code this copy came from (set by the popup just
+  // before injection). A tab that keeps an older copy after the extension was
+  // updated or reloaded is detected by the popup through this value.
+  const BUILD = window.__audioLimiterBuild || 'unknown';
+
+  // Exposed so the popup can ask (via executeScript) which frames are active.
+  window.__audioLimiterProcessor = {
+    get active() { return isActive; },
+    build: BUILD
+  };
+
   console.log('Adaptive Audio Limiter injected');
 
-  let isActive = false;
-  let audioContext = null; // Our own context for media elements
-  let processedElements = new Map(); // MediaElement -> processorData
-  let processedContexts = new Map(); // AudioContext -> processorData
+  // Lookahead is fixed internally (no UI control): a constant delay keeps the
+  // ring buffer stable and avoids clicks when parameters change mid-stream.
+  const LOOKAHEAD_MS = 0.5;
 
   let params = {
     saturationLevel: -8,
     kneeWidth: 6,
     outputGain: 8,
-    lookahead: 1.5,
-    minRecovery: 150
+    minRecovery: 150,
+    autoRecovery: true,
+    ratio: 0 // 0 = infinite (limiting); otherwise N:1
   };
+
+  let lastError = null;
 
   // Connect using the original (unpatched) connect to avoid interceptor tracking
   function safeConnect(source, target, output, input) {
@@ -54,12 +69,21 @@
     const code = await resp.text();
     const blob = new Blob([code], { type: 'text/javascript' });
     const blobUrl = URL.createObjectURL(blob);
-    await ctx.audioWorklet.addModule(blobUrl);
-    URL.revokeObjectURL(blobUrl);
+    try {
+      await ctx.audioWorklet.addModule(blobUrl);
+    } finally {
+      URL.revokeObjectURL(blobUrl);
+    }
     workletLoadedContexts.add(ctx);
   }
 
-  // Create a limiter processing chain in the given AudioContext
+  const LEVEL_KEYS = ['inL', 'inR', 'outL', 'outR'];
+  const SPECTRAL_INTERVAL_MS = 33;
+  const LEVELS_ACCUMULATE_MS = 500; // popup polls every ~33 ms
+  let lastLevelsRead = 0;
+
+  // Create a limiter processing chain in the given AudioContext:
+  // inputAnalyser -> limiterNode -> destination
   async function createLimiterChain(ctx) {
     await loadWorkletModule(ctx);
 
@@ -70,7 +94,12 @@
     const limiterNode = new AudioWorkletNode(ctx, 'limiter-processor', {
       numberOfInputs: 1,
       numberOfOutputs: 1,
-      outputChannelCount: [2]
+      outputChannelCount: [2],
+      // Down-mix anything wider than stereo (e.g. 5.1) properly instead of
+      // dropping the extra channels (the centre channel carries dialogue).
+      channelCount: 2,
+      channelCountMode: 'explicit',
+      channelInterpretation: 'speakers'
     });
 
     // Send current params to worklet
@@ -79,11 +108,16 @@
       saturationLevel: params.saturationLevel,
       kneeWidth: params.kneeWidth,
       outputGain: params.outputGain,
-      lookaheadMs: params.lookahead,
-      minRecovery: params.minRecovery
+      lookaheadMs: LOOKAHEAD_MS,
+      minRecovery: params.minRecovery,
+      autoRecovery: params.autoRecovery,
+      ratio: params.ratio
     });
 
-    // Level data updated by worklet messages
+    // Level data from worklet reports (~16 ms each). While the popup polls,
+    // keep the maximum since its last getLevels so no report (and no peak)
+    // is lost between polls; when nobody has polled for a while, just keep
+    // the latest report so an old peak is not shown when the popup opens.
     const levelData = {
       inL: -100, inR: -100,
       outL: -100, outR: -100
@@ -91,10 +125,10 @@
 
     limiterNode.port.onmessage = (e) => {
       if (e.data.type === 'levels') {
-        levelData.inL = e.data.inL;
-        levelData.inR = e.data.inR;
-        levelData.outL = e.data.outL;
-        levelData.outR = e.data.outR;
+        const accumulate = performance.now() - lastLevelsRead < LEVELS_ACCUMULATE_MS;
+        for (const k of LEVEL_KEYS) {
+          levelData[k] = accumulate ? Math.max(levelData[k], e.data[k]) : e.data[k];
+        }
       }
     };
 
@@ -105,53 +139,120 @@
       ctx,
       inputAnalyser,
       limiterNode,
-      levelData
+      levelData,
+      destroyed: false,
+      loopRunning: false
     };
   }
 
-  // --- Media element processing (for pages with <audio>/<video>) ---
+  function destroyChain(chain) {
+    chain.destroyed = true;
+    chain.limiterNode.port.postMessage({ type: 'destroy' });
+    try { chain.inputAnalyser.disconnect(); } catch (e) {}
+    try { chain.limiterNode.disconnect(); } catch (e) {}
+  }
 
-  let lastError = null;
-  const mediaSourceCache = new Map(); // MediaElement -> MediaElementSourceNode
+  // --- Media elements (<audio>/<video>) ---
+  //
+  // Every captured element feeds one shared bus in our own AudioContext:
+  //
+  //   element -> MediaElementSource -> mediaBus -> (limiter chain | destination)
+  //
+  // Sources stay connected to the bus for the element's lifetime; activation
+  // only re-routes the bus. So an element that the page moves around the DOM
+  // (removed and re-inserted) keeps playing, and createMediaElementSource is
+  // never needed twice (it throws on a second call). One limiter for the whole
+  // mix also keeps the output ceiling when several players sound at once.
 
-  async function processMediaElement(mediaElement) {
-    if (processedElements.has(mediaElement)) return;
+  let audioContext = null;   // our own context for media elements
+  let mediaBus = null;       // GainNode summing all captured elements
+  let mediaChain = null;     // limiter chain the bus feeds while active
+  let mediaChainPending = null;
+  const capturedElements = new WeakSet();
+  let capturedCount = 0;
 
+  function ensureMediaContext() {
+    if (audioContext) return;
+    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    mediaBus = audioContext.createGain();
+    safeConnect(mediaBus, audioContext.destination);
+
+    // Chrome's autoplay policy keeps a context suspended until the user
+    // interacts with the page. Resume on the first interaction.
+    const resumeOnGesture = () => {
+      if (audioContext.state !== 'running') audioContext.resume().catch(() => {});
+    };
+    window.addEventListener('pointerdown', resumeOnGesture, true);
+    window.addEventListener('keydown', resumeOnGesture, true);
+  }
+
+  // Returns true if the element is (now) captured.
+  function captureMediaElement(el) {
+    if (capturedElements.has(el)) return true;
     try {
-      if (!audioContext) {
-        audioContext = new (window.AudioContext || window.webkitAudioContext)({
-          sampleRate: 48000
-        });
-      }
-
-      // Reuse cached source node (createMediaElementSource can only be called once per element)
-      let source = mediaSourceCache.get(mediaElement);
-      if (!source) {
-        source = audioContext.createMediaElementSource(mediaElement);
-        mediaSourceCache.set(mediaElement, source);
-      }
-
-      const data = await createLimiterChain(audioContext);
-      source.disconnect();
-      safeConnect(source, data.inputAnalyser);
-      data.source = source;
-
-      processedElements.set(mediaElement, data);
-      startProcessingLoop(data);
+      ensureMediaContext();
+      const source = audioContext.createMediaElementSource(el);
+      safeConnect(source, mediaBus);
+      capturedElements.add(el);
+      capturedCount++;
+      return true;
     } catch (err) {
+      // e.g. the page already routes this element through its own context
+      // (then the Web Audio path handles it) or it is otherwise unavailable.
       lastError = err.message;
+      return false;
     }
   }
 
-  async function processAllMedia() {
-    const elements = document.querySelectorAll('audio, video');
-    for (const el of elements) {
-      await processMediaElement(el);
+  // Route the media bus through a limiter chain (idempotent, race-safe).
+  function routeMediaThroughLimiter() {
+    if (!audioContext || mediaChain) return Promise.resolve();
+    if (mediaChainPending) return mediaChainPending;
+
+    mediaChainPending = createLimiterChain(audioContext).then((chain) => {
+      mediaChainPending = null;
+      if (!wantActive) { destroyChain(chain); return; } // deactivated meanwhile
+      mediaChain = chain;
+      try { mediaBus.disconnect(); } catch (e) {}
+      safeConnect(mediaBus, chain.inputAnalyser);
+      if (isActive) startProcessingLoop(chain);
+    }, (err) => {
+      mediaChainPending = null;
+      throw err;
+    });
+    return mediaChainPending;
+  }
+
+  function routeMediaDirect() {
+    if (!mediaChain) return;
+    try { mediaBus.disconnect(); } catch (e) {}
+    safeConnect(mediaBus, audioContext.destination);
+    destroyChain(mediaChain);
+    mediaChain = null;
+  }
+
+  // Resume our context; never wait long (without a user gesture on the page
+  // the resume() promise may not settle until the user interacts).
+  async function resumeMediaContext() {
+    if (!audioContext) return true;
+    if (audioContext.state !== 'running') {
+      try {
+        await Promise.race([
+          audioContext.resume(),
+          new Promise((r) => setTimeout(r, 300))
+        ]);
+      } catch (e) {}
     }
-    return elements.length;
+    return audioContext.state === 'running';
+  }
+
+  function isSuspended() {
+    return !!(audioContext && mediaChain && audioContext.state !== 'running');
   }
 
   // --- Web Audio context processing (for pages using Web Audio API) ---
+
+  let processedContexts = new Map(); // AudioContext -> chain data
 
   async function processWebAudioContext(ctx) {
     if (processedContexts.has(ctx)) return false;
@@ -162,6 +263,7 @@
 
     try {
       const data = await createLimiterChain(ctx);
+      if (!wantActive) { destroyChain(data); return false; }
       data.originalConnections = [];
 
       // Reroute all nodes from destination to our inputAnalyser
@@ -172,11 +274,10 @@
       }
 
       processedContexts.set(ctx, data);
-      startProcessingLoop(data);
-      console.log('Processing Web Audio context');
       return true;
     } catch (err) {
       console.error('Error processing Web Audio context:', err);
+      lastError = err.message;
       return false;
     }
   }
@@ -194,33 +295,47 @@
     const data = processedContexts.get(ctx);
     if (!data) return;
 
-    // Tell worklet to stop
-    data.limiterNode.port.postMessage({ type: 'destroy' });
-
     // Reconnect original nodes to destination
     for (const conn of data.originalConnections) {
       try { conn.node.disconnect(data.inputAnalyser); } catch(e) {}
       try { safeConnect(conn.node, ctx.destination, conn.output, conn.input); } catch(e) {}
     }
 
-    // Disconnect our chain from destination
-    try { data.limiterNode.disconnect(); } catch(e) {}
-
+    destroyChain(data);
     processedContexts.delete(ctx);
   }
 
-  // --- Spectral analysis loop (main thread, rAF) ---
+  function allChains() {
+    const chains = [...processedContexts.values()];
+    if (mediaChain) chains.push(mediaChain);
+    return chains;
+  }
+
+  // --- Spectral analysis loop (main thread, 30 Hz timer) ---
   // Only does FFT analysis and sends spectral data to the worklet.
 
   function startProcessingLoop(processorData) {
+    if (processorData.loopRunning) return; // guard against double-start
+    processorData.loopRunning = true;
     const { inputAnalyser, limiterNode } = processorData;
 
     const bufferLength = inputAnalyser.frequencyBinCount;
     const timeData = new Float32Array(bufferLength);
     const freqData = new Uint8Array(bufferLength);
 
+    // A timer, not requestAnimationFrame: an rAF loop makes the page render
+    // a frame every display refresh (60-144/s) even though nothing changes,
+    // and it stops in background tabs. Timers in a tab that plays audio are
+    // not throttled. Only Auto Recovery uses the data: nothing runs while it
+    // is off.
+    const timer = setInterval(process, SPECTRAL_INTERVAL_MS);
     function process() {
-      if (!isActive) return;
+      if (!isActive || processorData.destroyed) {
+        clearInterval(timer);
+        processorData.loopRunning = false;
+        return;
+      }
+      if (!params.autoRecovery) return;
 
       try {
         inputAnalyser.getFloatTimeDomainData(timeData);
@@ -262,37 +377,68 @@
       } catch (err) {
         console.error('Spectral analysis error:', err);
       }
-
-      requestAnimationFrame(process);
     }
-
-    process();
   }
 
   // --- Activate / deactivate ---
 
-  async function activate() {
-    // Resume our context if suspended (Chrome autoplay policy)
-    if (audioContext && audioContext.state === 'suspended') {
-      audioContext.resume();
+  function sourceCount() {
+    return (mediaChain ? capturedCount : 0) + processedContexts.size;
+  }
+
+  // Media elements in the DOM, plus those that played outside it (registered
+  // by interceptor.js; absent if the page loaded before an extension update).
+  function knownMediaElements() {
+    const els = [...document.querySelectorAll('audio, video')];
+    const refs = interceptor && interceptor.mediaElements;
+    if (refs) {
+      for (const ref of refs) {
+        const el = ref.deref();
+        if (el) els.push(el); else refs.delete(ref);
+      }
     }
+    return els;
+  }
 
-    await processAllMedia();
+  // Capture a newly found element while active and route it through the chain.
+  function captureWhileActive(el) {
+    if (!isActive || capturedElements.has(el)) return;
+    if (captureMediaElement(el)) {
+      routeMediaThroughLimiter()
+        .then(resumeMediaContext)
+        .catch((err) => { lastError = err.message; });
+    }
+  }
+
+  async function activate() {
+    if (isActive) {
+      return { success: true, suspended: isSuspended(), message: `Processing ${sourceCount()} audio source(s)` };
+    }
+    wantActive = true;
+    lastError = null;
+
+    knownMediaElements().forEach(captureMediaElement);
     await processAllWebAudio();
+    if (capturedCount > 0) await routeMediaThroughLimiter();
+    await resumeMediaContext();
 
-    const totalCount = processedElements.size + processedContexts.size;
+    if (!wantActive) return { success: false, error: 'Stopped' };
+
+    const totalCount = sourceCount();
     if (totalCount === 0) {
-      return { success: false, error: lastError || 'No audio sources found on this page' };
+      wantActive = false;
+      routeMediaDirect();
+      return { success: false, error: lastError || 'No audio or video found. Start playback and try again.' };
     }
 
     isActive = true;
 
-    // Restart processing loops
-    processedElements.forEach(data => startProcessingLoop(data));
-    processedContexts.forEach(data => startProcessingLoop(data));
+    // Start spectral loops
+    allChains().forEach((data) => startProcessingLoop(data));
 
     // Hook interceptor so new connections while active get routed through our chain
     if (interceptor) {
+      interceptor.onMediaPlay = captureWhileActive;
       interceptor.onNewDestinationConnection = (node, ctx, output, input) => {
         const data = processedContexts.get(ctx);
         if (data) {
@@ -304,34 +450,59 @@
       };
     }
 
-    return { success: true, message: `Processing ${totalCount} audio source(s)` };
+    return {
+      success: true,
+      suspended: isSuspended(),
+      message: `Processing ${totalCount} audio source(s)`
+    };
   }
 
   function deactivate() {
     isActive = false;
+    wantActive = false;
 
     // Unhook interceptor
     if (interceptor) {
       interceptor.onNewDestinationConnection = null;
+      interceptor.onMediaPlay = null;
     }
 
-    // Media element chains — disconnect worklet, reconnect source → destination
-    processedElements.forEach(data => {
-      data.limiterNode.port.postMessage({ type: 'destroy' });
-      try { data.source.disconnect(data.inputAnalyser); } catch(e) {}
-      try { data.limiterNode.disconnect(); } catch(e) {}
-      try { data.inputAnalyser.disconnect(); } catch(e) {}
-      // Reconnect source directly to destination for continued playback
-      safeConnect(data.source, data.ctx.destination);
-    });
-    processedElements.clear();
+    // Media elements: bus straight to destination (sources stay attached)
+    routeMediaDirect();
 
     // Restore Web Audio contexts
-    for (const [ctx] of processedContexts) {
+    for (const [ctx] of [...processedContexts]) {
       restoreWebAudioContext(ctx);
     }
 
     return { success: true };
+  }
+
+  // --- Parameters ---
+
+  const PARAM_NAMES = ['saturationLevel', 'kneeWidth', 'outputGain', 'minRecovery', 'ratio'];
+
+  function updateParams(newParams) {
+    const paramMsg = { type: 'params' };
+    let any = false;
+    for (const name of PARAM_NAMES) {
+      const v = newParams[name];
+      if (typeof v === 'number' && isFinite(v)) {
+        params[name] = v;
+        paramMsg[name] = v;
+        any = true;
+      }
+    }
+    if (typeof newParams.autoRecovery === 'boolean') {
+      params.autoRecovery = newParams.autoRecovery;
+      paramMsg.autoRecovery = newParams.autoRecovery;
+      any = true;
+    }
+    // One message per worklet so linked changes (saturation + normalized
+    // output gain) land in the same audio block.
+    if (any) {
+      for (const data of allChains()) data.limiterNode.port.postMessage(paramMsg);
+    }
   }
 
   // --- Message handling via postMessage (from bridge.js) ---
@@ -341,8 +512,8 @@
     if (event.data?.type !== 'audioLimiter_toPage') return;
 
     const { id, payload: message } = event.data;
+    if (!message) return;
 
-    // Handle async actions
     const respond = (response) => {
       window.postMessage({
         type: 'audioLimiter_fromPage',
@@ -352,9 +523,7 @@
     };
 
     if (message.action === 'start') {
-      if (message.params) {
-        params = { ...params, ...message.params };
-      }
+      if (message.params) updateParams(message.params);
       activate().then(respond).catch(err => {
         console.error('[Limiter] activate error:', err);
         respond({ success: false, error: err.message });
@@ -367,45 +536,37 @@
       return;
     }
 
+    if (message.action === 'updateParams') {
+      updateParams(message.params || {});
+      respond({ success: true });
+      return;
+    }
+
     if (message.action === 'updateParam') {
-      if (message.param && message.value !== undefined) {
-        params[message.param] = message.value;
-
-        // Forward to all worklet nodes
-        const paramMsg = { type: 'params' };
-        if (message.param === 'lookahead') paramMsg.lookaheadMs = message.value;
-        else if (message.param === 'saturationLevel') paramMsg.saturationLevel = message.value;
-        else if (message.param === 'kneeWidth') paramMsg.kneeWidth = message.value;
-        else if (message.param === 'outputGain') paramMsg.outputGain = message.value;
-        else if (message.param === 'minRecovery') paramMsg.minRecovery = message.value;
-
-        const allData = [...processedElements.values(), ...processedContexts.values()];
-        for (const data of allData) {
-          data.limiterNode.port.postMessage(paramMsg);
-        }
-
-        respond({ success: true });
-        return;
-      }
+      if (message.param) updateParams({ [message.param]: message.value });
+      respond({ success: true });
+      return;
     }
 
     if (message.action === 'getLevels') {
-      let inL = -100, inR = -100, outL = -100, outR = -100;
-      const allData = [...processedElements.values(), ...processedContexts.values()];
-      for (const data of allData) {
-        if (data.levelData.inL > inL) inL = data.levelData.inL;
-        if (data.levelData.inR > inR) inR = data.levelData.inR;
-        if (data.levelData.outL > outL) outL = data.levelData.outL;
-        if (data.levelData.outR > outR) outR = data.levelData.outR;
+      // Max across chains of the peaks since the previous poll; then reset.
+      const out = { inL: -100, inR: -100, outL: -100, outR: -100 };
+      for (const data of allChains()) {
+        for (const k of LEVEL_KEYS) {
+          if (data.levelData[k] > out[k]) out[k] = data.levelData[k];
+          data.levelData[k] = -100;
+        }
       }
-      respond({ inL, inR, outL, outR });
+      lastLevelsRead = performance.now();
+      respond({ ...out, suspended: isSuspended() });
       return;
     }
 
     if (message.action === 'status') {
       respond({
         active: isActive,
-        elementCount: processedElements.size + processedContexts.size
+        suspended: isSuspended(),
+        elementCount: sourceCount()
       });
       return;
     }
@@ -413,22 +574,35 @@
     respond(undefined);
   });
 
-  // Auto-detect new media elements
+  // Capture media elements added while active. Removed elements need no
+  // handling: their sources stay on the bus (a re-inserted element keeps
+  // working, and a detached one that plays on is still limited). Elements
+  // that never enter the DOM are caught by the play() hook (captureWhileActive).
+  function forEachMediaNode(node, fn) {
+    if (node.tagName === 'AUDIO' || node.tagName === 'VIDEO') fn(node);
+    if (node.querySelectorAll) node.querySelectorAll('audio, video').forEach(fn);
+  }
   const observer = new MutationObserver((mutations) => {
     if (!isActive) return;
-    mutations.forEach((mutation) => {
-      mutation.addedNodes.forEach((node) => {
-        if (node.tagName === 'AUDIO' || node.tagName === 'VIDEO') {
-          processMediaElement(node);
-        }
-        if (node.querySelectorAll) {
-          node.querySelectorAll('audio, video').forEach(el => processMediaElement(el));
-        }
-      });
-    });
+    let captured = false;
+    for (const m of mutations) {
+      m.addedNodes.forEach((node) => forEachMediaNode(node, (el) => {
+        if (captureMediaElement(el)) captured = true;
+      }));
+    }
+    if (captured) {
+      routeMediaThroughLimiter()
+        .then(resumeMediaContext)
+        .catch((err) => { lastError = err.message; });
+    }
   });
 
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.documentElement, { childList: true, subtree: true });
 
   console.log('Audio limiter ready');
 })();
+
+// Completion value seen by chrome.scripting.executeScript: the build id of the
+// copy running in this frame ('stale' for copies too old to have one). Frames
+// that block scripts (sandboxed iframes) report no result and are skipped.
+(window.__audioLimiterProcessor && window.__audioLimiterProcessor.build) || 'stale';
