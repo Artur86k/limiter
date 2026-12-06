@@ -322,5 +322,5 @@ autoplay); tabs opened before an extension update; branded Chrome.
   ticks #334155 (were #2a3548, darker than the track), major #4b5b73; ticks
   centred and on whole device pixels (1 px minor / 2 px major, scaled by DPR)
   instead of fractional positions that rendered 1–2 px wide.
-- [x] Manual release check (2026-12-06): Spotify, Twitch and YouTube work in the user's Chrome.
+- [x] Manual release check (2026-12-06): Spotify, Twitch, YouTube and SoundCloud work in the user's Chrome (Twitch and SoundCloud also confirmed by screenshots: processing, meters, output peaks ≤ 0 dBFS).
 - [x] Netflix title-page trailer: processing, meters and curve correct (user screenshot, 2026-12-06). Full protected Netflix playback still unverified.
