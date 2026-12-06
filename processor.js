@@ -118,14 +118,20 @@
     // keep the maximum since its last getLevels so no report (and no peak)
     // is lost between polls; when nobody has polled for a while, just keep
     // the latest report so an old peak is not shown when the popup opens.
+    // A poll that finds no new report repeats the last values (`fresh`):
+    // reports can arrive in bursts (large-buffer stream context), and
+    // reading "silence" in a gap made the plot dots flicker.
     const levelData = {
       inL: -100, inR: -100,
-      outL: -100, outR: -100
+      outL: -100, outR: -100,
+      fresh: false
     };
 
     limiterNode.port.onmessage = (e) => {
       if (e.data.type === 'levels') {
-        const accumulate = performance.now() - lastLevelsRead < LEVELS_ACCUMULATE_MS;
+        const accumulate = levelData.fresh &&
+          performance.now() - lastLevelsRead < LEVELS_ACCUMULATE_MS;
+        levelData.fresh = true;
         for (const k of LEVEL_KEYS) {
           levelData[k] = accumulate ? Math.max(levelData[k], e.data[k]) : e.data[k];
         }
@@ -211,6 +217,52 @@
   const mutedProp = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted');
   const streamTaps = new Map(); // element -> { stream, source, gain, onVolume }
 
+  // Streams get their own context with a larger output buffer. A live stream
+  // is handed over from Chrome's call playback on another schedule, and the
+  // default ("interactive") buffer ran dry now and then: intermittent clicks.
+  // The extra latency (tens of ms) is harmless for a voice; ordinary media
+  // keep the low-latency context, where it would shift sound against picture.
+  // 48 kHz matches WebRTC audio, so the tap needs no resampling.
+  let streamCtx = null;
+  let streamBus = null;      // sums the taps; feeds streamChain once ready
+  let streamChain = null;
+  let streamChainPending = null;
+
+  function ensureStreamContext() {
+    if (streamCtx) return;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    streamCtx = new Ctx({ latencyHint: 'playback', sampleRate: 48000 });
+    streamBus = streamCtx.createGain();
+  }
+
+  function routeStreamsThroughLimiter() {
+    if (!streamCtx || streamChain) return Promise.resolve();
+    if (streamChainPending) return streamChainPending;
+    streamChainPending = createLimiterChain(streamCtx).then((chain) => {
+      streamChainPending = null;
+      if (!wantActive) { destroyChain(chain); return; } // deactivated meanwhile
+      streamChain = chain;
+      safeConnect(streamBus, chain.inputAnalyser);
+      if (isActive) startProcessingLoop(chain);
+    }, (err) => {
+      streamChainPending = null;
+      throw err;
+    });
+    return streamChainPending;
+  }
+
+  // Undo all taps and drop the stream context (it exists only while active).
+  function closeStreamContext() {
+    untapAllStreams();
+    if (streamChain) { destroyChain(streamChain); streamChain = null; }
+    if (streamCtx) {
+      const ctx = streamCtx;
+      streamCtx = null;
+      streamBus = null;
+      ctx.close().catch(() => {});
+    }
+  }
+
   function hasAudioStream(el) {
     const s = el.srcObject;
     return typeof MediaStream !== 'undefined' && s instanceof MediaStream &&
@@ -222,10 +274,10 @@
     if (old && old.stream === el.srcObject) return true;
     if (old) untapStream(el);
     try {
-      ensureMediaContext();
+      ensureStreamContext();
       const stream = el.srcObject;
-      const source = audioContext.createMediaStreamSource(stream);
-      const gain = audioContext.createGain();
+      const source = streamCtx.createMediaStreamSource(stream);
+      const gain = streamCtx.createGain();
       let pageMuted = mutedProp.get.call(el);
       const level = () => { gain.gain.value = pageMuted ? 0 : el.volume; };
       Object.defineProperty(el, 'muted', {
@@ -242,7 +294,7 @@
       el.addEventListener('volumechange', level);
       level();
       source.connect(gain);
-      safeConnect(gain, mediaBus);
+      safeConnect(gain, streamBus);
       streamTaps.set(el, { stream, source, gain, onVolume: level, pageMuted: () => pageMuted });
       return true;
     } catch (err) {
@@ -315,21 +367,24 @@
 
   // Resume our context; never wait long (without a user gesture on the page
   // the resume() promise may not settle until the user interacts).
-  async function resumeMediaContext() {
-    if (!audioContext) return true;
-    if (audioContext.state !== 'running') {
+  async function resumeContext(ctx) {
+    if (!ctx) return true;
+    if (ctx.state !== 'running') {
       try {
         await Promise.race([
-          audioContext.resume(),
+          ctx.resume(),
           new Promise((r) => setTimeout(r, 300))
         ]);
       } catch (e) {}
     }
-    return audioContext.state === 'running';
+    return ctx.state === 'running';
   }
+  const resumeMediaContext = () => resumeContext(audioContext);
+  const resumeStreamContext = () => resumeContext(streamCtx);
 
   function isSuspended() {
-    return !!(audioContext && mediaChain && audioContext.state !== 'running');
+    return !!((audioContext && mediaChain && audioContext.state !== 'running') ||
+      (streamCtx && streamChain && streamCtx.state !== 'running'));
   }
 
   // --- Web Audio context processing (for pages using Web Audio API) ---
@@ -338,7 +393,7 @@
 
   async function processWebAudioContext(ctx) {
     if (processedContexts.has(ctx)) return false;
-    if (ctx === audioContext) return false; // Don't process our own context
+    if (ctx === audioContext || ctx === streamCtx) return false; // our own
     if (ctx.state === 'closed') return false; // the page is done with it
 
     const connections = interceptor.connections.get(ctx);
@@ -400,6 +455,7 @@
   function allChains() {
     const chains = [...processedContexts.values()];
     if (mediaChain) chains.push(mediaChain);
+    if (streamChain) chains.push(streamChain);
     return chains;
   }
 
@@ -475,7 +531,8 @@
   // --- Activate / deactivate ---
 
   function sourceCount() {
-    return (mediaChain ? capturedCount + streamTaps.size : 0) + processedContexts.size;
+    return (mediaChain ? capturedCount : 0) + (streamChain ? streamTaps.size : 0) +
+      processedContexts.size;
   }
 
   // Media elements in the DOM, plus those that played outside it (registered
@@ -497,11 +554,11 @@
     if (!isActive) return;
     if (!hasAudioStream(el) && capturedElements.has(el)) return;
     if (hasAudioStream(el) && streamTaps.get(el)?.stream === el.srcObject) return;
-    if (captureMediaElement(el)) {
-      routeMediaThroughLimiter()
-        .then(resumeMediaContext)
-        .catch((err) => { lastError = err.message; });
-    }
+    if (!captureMediaElement(el)) return;
+    const route = hasAudioStream(el)
+      ? routeStreamsThroughLimiter().then(resumeStreamContext)
+      : routeMediaThroughLimiter().then(resumeMediaContext);
+    route.catch((err) => { lastError = err.message; });
   }
 
   async function activate() {
@@ -513,15 +570,17 @@
 
     knownMediaElements().forEach(captureMediaElement);
     await processAllWebAudio();
-    if (capturedCount + streamTaps.size > 0) await routeMediaThroughLimiter();
+    if (capturedCount > 0) await routeMediaThroughLimiter();
+    if (streamTaps.size > 0) await routeStreamsThroughLimiter();
     await resumeMediaContext();
+    await resumeStreamContext();
 
     if (!wantActive) return { success: false, error: 'Stopped' };
 
     const totalCount = sourceCount();
     if (totalCount === 0) {
       wantActive = false;
-      untapAllStreams();
+      closeStreamContext();
       routeMediaDirect();
       return { success: false, error: lastError || 'No audio or video found. Start playback and try again.' };
     }
@@ -562,8 +621,8 @@
       interceptor.onMediaPlay = null;
     }
 
-    // Live streams: unmute the elements, drop the taps
-    untapAllStreams();
+    // Live streams: unmute the elements, drop the taps and their context
+    closeStreamContext();
 
     // Media elements: bus straight to destination (sources stay attached)
     routeMediaDirect();
@@ -647,13 +706,14 @@
     }
 
     if (message.action === 'getLevels') {
-      // Max across chains of the peaks since the previous poll; then reset.
+      // Max across chains of the peaks since the previous poll (or the last
+      // values, if a chain has reported nothing new since then).
       const out = { inL: -100, inR: -100, outL: -100, outR: -100 };
       for (const data of allChains()) {
         for (const k of LEVEL_KEYS) {
           if (data.levelData[k] > out[k]) out[k] = data.levelData[k];
-          data.levelData[k] = -100;
         }
+        data.levelData.fresh = false; // next report starts a new peak
       }
       lastLevelsRead = performance.now();
       respond({ ...out, suspended: isSuspended() });

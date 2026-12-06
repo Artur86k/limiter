@@ -348,3 +348,10 @@ autoplay); tabs opened before an extension update; branded Chrome.
 - [ ] Optional: create page AudioContexts at 48 kHz on >96 kHz devices
   (interceptor) to fix the pages' own 384 kHz breakups even when off.
   Changes page audio setup while the limiter is off, so not done yet.
+- [x] Live-stream taps moved to their own context (latencyHint 'playback',
+  48 kHz): the default interactive buffer ran dry now and then while the
+  stream was handed over from Chrome's call playback (intermittent clicks
+  in ChatGPT voice, also at 48 kHz device rate). User: "sounds good".
+- [x] Plot dots flickered to ~−73 dB: with the bursty stream context, a poll
+  with no new report read −100 for that chain and another (quiet) page
+  context won the max. A poll with no new report now repeats the last values.
