@@ -173,7 +173,17 @@
 
   function ensureMediaContext() {
     if (audioContext) return;
-    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    audioContext = new Ctx();
+    // A context runs at the output device's rate. Hi-res DACs can run at
+    // 192 or 384 kHz: 4–8x the work for the limiter and for resampling
+    // 48 kHz sources (live WebRTC voice broke up intermittently). Media is
+    // at most 48 kHz anyway, so run at 48 kHz and let Chrome resample the
+    // output to the device.
+    if (audioContext.sampleRate > 96000) {
+      audioContext.close().catch(() => {});
+      audioContext = new Ctx({ sampleRate: 48000 });
+    }
     mediaBus = audioContext.createGain();
     safeConnect(mediaBus, audioContext.destination);
 
@@ -329,6 +339,7 @@
   async function processWebAudioContext(ctx) {
     if (processedContexts.has(ctx)) return false;
     if (ctx === audioContext) return false; // Don't process our own context
+    if (ctx.state === 'closed') return false; // the page is done with it
 
     const connections = interceptor.connections.get(ctx);
     if (!connections || connections.length === 0) return false;
@@ -356,8 +367,17 @@
 
   async function processAllWebAudio() {
     if (!interceptor) return 0;
+    // Forget contexts the page has closed (voice assistants open and close
+    // one per session); they can't be processed and would only pile up.
+    for (let i = interceptor.contexts.length - 1; i >= 0; i--) {
+      const ctx = interceptor.contexts[i];
+      if (ctx.state === 'closed') {
+        interceptor.contexts.splice(i, 1);
+        interceptor.connections.delete(ctx);
+      }
+    }
     let count = 0;
-    for (const ctx of interceptor.contexts) {
+    for (const ctx of [...interceptor.contexts]) {
       if (await processWebAudioContext(ctx)) count++;
     }
     return count;

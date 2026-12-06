@@ -335,3 +335,16 @@ autoplay); tabs opened before an extension update; branded Chrome.
   Verified on a local srcObject stream (old: −∞, new: −0.9 in / 0.0 out;
   page mute/unmute followed). A real WebRTC loopback sends no packets in the
   test browser, so ChatGPT itself needs the user's check.
+- [x] Hi-res DAC (user's ESS SABRE runs at 384 kHz in Windows): our media
+  context ran at 384 kHz (8x the limiter work, 48 kHz voice resampled), and
+  ChatGPT/claude.ai voice broke up. Our own context now runs at 48 kHz when
+  the device rate is above 96 kHz (Chrome resamples the output). Mic
+  recordings in ChatGPT voice: 9 ticks in 12 s of speech with the limiter on
+  vs 208 with it off — the rest comes from the pages' own 384 kHz playback
+  (claude.ai uses a main-thread ScriptProcessorNode).
+- [x] Closed page AudioContexts (voice assistants open/close one per
+  session) are skipped and forgotten instead of failing activation with
+  "No execution context available" and piling up.
+- [ ] Optional: create page AudioContexts at 48 kHz on >96 kHz devices
+  (interceptor) to fix the pages' own 384 kHz breakups even when off.
+  Changes page audio setup while the limiter is off, so not done yet.
