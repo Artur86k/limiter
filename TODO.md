@@ -326,3 +326,12 @@ autoplay); tabs opened before an extension update; branded Chrome.
 - [x] Netflix title-page trailer: processing, meters and curve correct (user screenshot, 2026-12-06). Full protected Netflix playback still unverified.
 - [x] Preset knees matched to their ratios: Smooth 18, Music 12, Voice 8, Aggressive 2 dB (were 6/6/4/1); makeup gains unchanged and still exactly normalized.
 - [x] Real-site run in the test browser (2026-12-06): YouTube with all four presets — processing, output ≤ 0 dBFS (Aggressive peaks exactly 0.0). SoundCloud asks a fresh browser to sign in, so it was checked by the user instead.
+- [x] Live streams (WebRTC voice, e.g. ChatGPT voice mode): showed
+  "Processing" with silent meters, because createMediaElementSource gives
+  silence for an element with a MediaStream srcObject (and the voice played
+  unprocessed). Now tapped with createMediaStreamSource while on; the real
+  element is muted, the page keeps its own `muted`/volume through an
+  instance property that drives the tap's gain; all undone when off.
+  Verified on a local srcObject stream (old: −∞, new: −0.9 in / 0.0 out;
+  page mute/unmute followed). A real WebRTC loopback sends no packets in the
+  test browser, so ChatGPT itself needs the user's check.

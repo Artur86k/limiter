@@ -186,8 +186,80 @@
     window.addEventListener('keydown', resumeOnGesture, true);
   }
 
+  // --- Live streams (WebRTC voice/video calls, e.g. ChatGPT voice mode) ---
+  //
+  // An element playing a MediaStream (srcObject) is not decoded by the media
+  // pipeline, so createMediaElementSource on it yields silence while the
+  // element keeps playing on its own. Such streams are tapped with
+  // createMediaStreamSource instead, and only while the limiter is on: the
+  // element itself is muted so the voice is not heard twice. The page keeps
+  // seeing (and setting) its own `muted` value through a per-element
+  // property; that value and the element's volume drive the tap's gain, so
+  // the page's mute button and volume keep working. Everything is undone on
+  // deactivate.
+
+  const mutedProp = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted');
+  const streamTaps = new Map(); // element -> { stream, source, gain, onVolume }
+
+  function hasAudioStream(el) {
+    const s = el.srcObject;
+    return typeof MediaStream !== 'undefined' && s instanceof MediaStream &&
+      s.getAudioTracks().length > 0;
+  }
+
+  function tapStream(el) {
+    const old = streamTaps.get(el);
+    if (old && old.stream === el.srcObject) return true;
+    if (old) untapStream(el);
+    try {
+      ensureMediaContext();
+      const stream = el.srcObject;
+      const source = audioContext.createMediaStreamSource(stream);
+      const gain = audioContext.createGain();
+      let pageMuted = mutedProp.get.call(el);
+      const level = () => { gain.gain.value = pageMuted ? 0 : el.volume; };
+      Object.defineProperty(el, 'muted', {
+        configurable: true,
+        get: () => pageMuted,
+        set: (v) => {
+          v = !!v;
+          if (v === pageMuted) return;
+          pageMuted = v; level();
+          el.dispatchEvent(new Event('volumechange'));
+        },
+      });
+      mutedProp.set.call(el, true);  // the real element goes quiet
+      el.addEventListener('volumechange', level);
+      level();
+      source.connect(gain);
+      safeConnect(gain, mediaBus);
+      streamTaps.set(el, { stream, source, gain, onVolume: level, pageMuted: () => pageMuted });
+      return true;
+    } catch (err) {
+      lastError = err.message;
+      return false;
+    }
+  }
+
+  function untapStream(el) {
+    const tap = streamTaps.get(el);
+    if (!tap) return;
+    streamTaps.delete(el);
+    const wasMuted = tap.pageMuted();
+    el.removeEventListener('volumechange', tap.onVolume);
+    delete el.muted;                       // back to the native property
+    mutedProp.set.call(el, wasMuted);
+    try { tap.source.disconnect(); } catch (e) {}
+    try { tap.gain.disconnect(); } catch (e) {}
+  }
+
+  function untapAllStreams() {
+    for (const el of [...streamTaps.keys()]) untapStream(el);
+  }
+
   // Returns true if the element is (now) captured.
   function captureMediaElement(el) {
+    if (hasAudioStream(el)) return wantActive ? tapStream(el) : false;
     if (capturedElements.has(el)) return true;
     try {
       ensureMediaContext();
@@ -383,7 +455,7 @@
   // --- Activate / deactivate ---
 
   function sourceCount() {
-    return (mediaChain ? capturedCount : 0) + processedContexts.size;
+    return (mediaChain ? capturedCount + streamTaps.size : 0) + processedContexts.size;
   }
 
   // Media elements in the DOM, plus those that played outside it (registered
@@ -402,7 +474,9 @@
 
   // Capture a newly found element while active and route it through the chain.
   function captureWhileActive(el) {
-    if (!isActive || capturedElements.has(el)) return;
+    if (!isActive) return;
+    if (!hasAudioStream(el) && capturedElements.has(el)) return;
+    if (hasAudioStream(el) && streamTaps.get(el)?.stream === el.srcObject) return;
     if (captureMediaElement(el)) {
       routeMediaThroughLimiter()
         .then(resumeMediaContext)
@@ -419,7 +493,7 @@
 
     knownMediaElements().forEach(captureMediaElement);
     await processAllWebAudio();
-    if (capturedCount > 0) await routeMediaThroughLimiter();
+    if (capturedCount + streamTaps.size > 0) await routeMediaThroughLimiter();
     await resumeMediaContext();
 
     if (!wantActive) return { success: false, error: 'Stopped' };
@@ -427,6 +501,7 @@
     const totalCount = sourceCount();
     if (totalCount === 0) {
       wantActive = false;
+      untapAllStreams();
       routeMediaDirect();
       return { success: false, error: lastError || 'No audio or video found. Start playback and try again.' };
     }
@@ -466,6 +541,9 @@
       interceptor.onNewDestinationConnection = null;
       interceptor.onMediaPlay = null;
     }
+
+    // Live streams: unmute the elements, drop the taps
+    untapAllStreams();
 
     // Media elements: bus straight to destination (sources stay attached)
     routeMediaDirect();
